@@ -40,6 +40,8 @@ import { useToaster } from '@gitroom/react/toaster/toaster';
 import { deleteDialog } from '@gitroom/react/helpers/delete.dialog';
 import { useFetch } from '@gitroom/helpers/utils/custom.fetch';
 import { makeId } from '@gitroom/nestjs-libraries/services/make.is';
+import { mutate as globalMutate } from 'swr';
+import { NOTES_KEY, TeamNotePanel, useSavedNote } from '@gitroom/frontend/components/bolt-notes/team.note';
 import { useModals } from '@gitroom/frontend/components/layout/new-modal';
 import { capitalize, sortBy } from 'lodash';
 import { SelectCustomer } from '@gitroom/frontend/components/launches/select.customer';
@@ -103,6 +105,10 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
   const { data: shortlinkPreferenceData } = useShortlinkPreference();
 
   const { addEditSets, mutate, customClose, dummy } = props;
+
+  // Bolt Advantage: private team note, saved with the post (null = untouched)
+  const { data: savedNote } = useSavedNote(existingData?.group, !!dummy);
+  const [teamNote, setTeamNote] = useState<string | null>(null);
 
   const {
     selectedIntegrations,
@@ -946,6 +952,18 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
           }
         }
 
+        // Bolt Advantage: the team note goes with the post (one per post, all channels)
+        if (!addEditSets && teamNote !== null && teamNote.trim() !== (savedNote?.text || '')) {
+          const noteResponse = await fetch(`/bolt-notes/${existingData.group || group}`, {
+            method: 'PUT',
+            body: JSON.stringify({ text: teamNote }),
+          });
+          if (!noteResponse.ok) {
+            toaster.show(t('team_note_failed', 'The post was saved, but the team note was not'), 'warning');
+          }
+          globalMutate(NOTES_KEY);
+        }
+
         if (!addEditSets) {
           mutate();
           toaster.show(
@@ -977,6 +995,8 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
       addEditSets,
       dummy,
       shortlinkPreferenceData,
+      teamNote,
+      savedNote,
     ]
   );
 
@@ -1304,6 +1324,13 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
                 className="absolute mobile:static top-0 p-[20px] pe-[8px] mobile:p-[16px] left-0 w-full h-full mobile:h-auto overflow-x-hidden overflow-y-scroll mobile:overflow-y-visible scrollbar scrollbar-thumb-newColColor scrollbar-track-newBgColorInner"
               >
                 <ShowAllProviders ref={ref} />
+                {!dummy && !addEditSets && (
+                  <TeamNotePanel
+                    value={teamNote ?? savedNote?.text ?? ''}
+                    onChange={setTeamNote}
+                    saved={savedNote}
+                  />
+                )}
               </Scrollable>
             </div>
           </div>

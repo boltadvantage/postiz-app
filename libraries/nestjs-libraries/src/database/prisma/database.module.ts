@@ -12,6 +12,7 @@ import { InboxService } from '@gitroom/nestjs-libraries/bolt-inbox/inbox.service
 import { DmService } from '@gitroom/nestjs-libraries/bolt-inbox/dm.service';
 import { FollowsService } from '@gitroom/nestjs-libraries/bolt-inbox/follows.service';
 import { CompetitorsService } from '@gitroom/nestjs-libraries/bolt-competitors/competitors.service';
+import { NotesService } from '@gitroom/nestjs-libraries/bolt-notes/notes.service';
 import { BoltApiService } from '@gitroom/nestjs-libraries/bolt-api/bolt.api.service';
 import { CanvaService } from '@gitroom/nestjs-libraries/bolt-canva/canva.service';
 import { CostsService } from '@gitroom/nestjs-libraries/bolt-costs/costs.service';
@@ -89,6 +90,7 @@ import { AdminStatsService } from '@gitroom/nestjs-libraries/database/prisma/adm
     DmService,
     FollowsService,
     CompetitorsService,
+    NotesService,
     BoltApiService,
     CanvaService,
     CostsService,

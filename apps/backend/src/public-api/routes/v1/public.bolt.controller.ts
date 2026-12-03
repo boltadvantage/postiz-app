@@ -70,6 +70,20 @@ export class PublicBoltController {
     return wrap(() => this._api.respond(org.id, id, action, body?.text));
   }
 
+  // ---------- team notes ----------
+
+  /** The private team note on a post (post id or group). Never published. */
+  @Get('/posts/:id/note')
+  postNote(@GetOrgFromRequest() org: Organization, @Param('id') id: string) {
+    return wrap(() => this._api.postNote(org.id, id));
+  }
+
+  /** Body: { text }. Empty text removes the note. */
+  @Put('/posts/:id/note')
+  setPostNote(@GetOrgFromRequest() org: Organization, @Param('id') id: string, @Body() body: { text?: string }) {
+    return wrap(() => this._api.setPostNote(org.id, id, body?.text));
+  }
+
   // ---------- competitors ----------
 
   @Get('/competitors')

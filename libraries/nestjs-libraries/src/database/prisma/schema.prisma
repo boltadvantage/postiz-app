@@ -328,6 +328,19 @@ model BoltHeldPost {
   @@index([organizationId])
 }
 
+/// Bolt Advantage: a private team note on a post (all its channels share one, by the post's group). Never published.
+model BoltPostNote {
+  organizationId String
+  group          String
+  text           String
+  /// name of who last changed it
+  updatedBy      String?
+  updatedAt      DateTime @updatedAt
+  createdAt      DateTime @default(now())
+
+  @@id([organizationId, group])
+}
+
 /// Bolt Advantage: inbox. One row per mention/reply/quote received on a channel.
 model InboxItem {
   id               String    @id @default(cuid())

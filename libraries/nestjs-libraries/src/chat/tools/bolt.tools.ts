@@ -606,7 +606,37 @@ Sizes: "square" 1080x1080, "portrait" 1080x1350, "story" 1080x1920, "landscape" 
   }
 }
 
+@Injectable()
+export class BoltPostNoteTool implements AgentToolInterface {
+  constructor(private _api: BoltApiService) {}
+  name = 'boltPostNoteTool';
+  optionalOnSelfHosted = true;
+  run() {
+    return createTool({
+      id: 'boltPostNoteTool',
+      mcp: write('Read / Write a Post\'s Team Note', false),
+      description: `
+Read or change the private team note on a post (by its post id from postsListTool). The note is for the team only, is shared by all the post's channels, and is never published anywhere.
+Use it for instructions, approvals and reminders about a post instead of putting them in the post text (text in the post itself gets published).
+Leave "text" out to read the note. Send "text" to replace it; an empty string removes it.
+`,
+      inputSchema: z.object({
+        postId: z.string().describe('Post id (or the post group)'),
+        text: z.string().optional().describe('New note text; omit to read, empty to remove'),
+      }),
+      outputSchema,
+      execute: async (input, context) =>
+        run(() =>
+          input.text === undefined
+            ? this._api.postNote(orgId(input, context), input.postId)
+            : this._api.setPostNote(orgId(input, context), input.postId, input.text, 'Assistant')
+        ),
+    });
+  }
+}
+
 export const boltTools = [
+  BoltPostNoteTool,
   BoltInboxListTool,
   BoltInboxRespondTool,
   BoltInboxModerateTool,

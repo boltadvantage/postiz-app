@@ -2,6 +2,7 @@
 // people, queue, pause, saved analytics) for outside callers — the MCP tools
 // AI agents use and the API-key public API — so both always match. Also client costs.
 import { Injectable } from '@nestjs/common';
+import { NotesService } from '@gitroom/nestjs-libraries/bolt-notes/notes.service';
 import { INBOX_ACTIONS, InboxService, MODERATE_ACTIONS } from '@gitroom/nestjs-libraries/bolt-inbox/inbox.service';
 import { DmService } from '@gitroom/nestjs-libraries/bolt-inbox/dm.service';
 import { FollowsService } from '@gitroom/nestjs-libraries/bolt-inbox/follows.service';
@@ -49,8 +50,21 @@ export class BoltApiService {
     private _costs: CostsService,
     private _follows: FollowsService,
     private _competitors: CompetitorsService,
-    private _canva: CanvaService
+    private _canva: CanvaService,
+    private _notes: NotesService
   ) {}
+
+  // ---------- team notes ----------
+
+  /** The private team note on a post (by post id or group). Never published. */
+  async postNote(orgId: string, postId: string) {
+    return this._notes.get(orgId, await this._notes.groupOf(orgId, postId));
+  }
+
+  /** Set the private team note on a post; empty text removes it. */
+  async setPostNote(orgId: string, postId: string, text: unknown, by = 'API') {
+    return this._notes.set(orgId, await this._notes.groupOf(orgId, postId), text, by);
+  }
 
   // ---------- Canva ----------
 
