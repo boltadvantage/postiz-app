@@ -7,6 +7,7 @@ import {
   sleep,
   defineSignal,
   setHandler,
+  patched,
 } from '@temporalio/workflow';
 import dayjs from 'dayjs';
 import { Integration } from '@prisma/client';
@@ -94,6 +95,7 @@ const proxyMutationTaskQueue = (taskQueue: string) => {
 const {
   getPostsList,
   getPost,
+  boltRequeueIfLate,
   inAppNotification,
   changeState,
   updatePost,
@@ -170,6 +172,17 @@ export async function postWorkflowV112({
         ? 0
         : dayjs(firstPost.publishDate).diff(dayjs(), 'millisecond')
     );
+  }
+
+  // Bolt Advantage: long past its time (the worker was down)? Then it waits for
+  // its channel's next queue time instead of going out with every missed post.
+  // patched(): runs already waiting replay fine and pick this up when they wake.
+  if (!postNow && patched('bolt-late-requeue')) {
+    for (let i = 0; i < 3; i++) {
+      const movedTo = await boltRequeueIfLate(organizationId, postId);
+      if (!movedTo) break;
+      await sleep(Math.max(0, dayjs(movedTo).diff(dayjs(), 'millisecond')));
+    }
   }
 
   // Captured AFTER the scheduling sleep: the repeat-post delay is

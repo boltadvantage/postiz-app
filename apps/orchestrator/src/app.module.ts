@@ -13,6 +13,7 @@ import { VideoModule } from '@gitroom/nestjs-libraries/videos/video.module';
 import { HealthController } from '@gitroom/orchestrator/health.controller';
 import { BoltAnalyticsActivity } from '@gitroom/orchestrator/activities/bolt-analytics.activity';
 import { BoltInboxActivity } from '@gitroom/orchestrator/activities/bolt-inbox.activity';
+import { BoltWatchdog } from '@gitroom/orchestrator/bolt.watchdog';
 
 const activities = [
   PostActivity,
@@ -33,7 +34,7 @@ const activities = [
     getTemporalModule(true, require.resolve('./workflows'), activities),
   ],
   controllers: [HealthController],
-  providers: [...activities],
+  providers: [...activities, BoltWatchdog],
   get exports() {
     return [...this.providers, ...this.imports];
   },

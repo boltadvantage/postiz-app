@@ -62,6 +62,7 @@ import { countLength } from '@gitroom/helpers/utils/count.length';
 import { QueueService } from '@gitroom/nestjs-libraries/bolt-queue/queue.service';
 import { PauseService } from '@gitroom/nestjs-libraries/bolt-queue/pause.service';
 import { AutomationService } from '@gitroom/nestjs-libraries/database/prisma/automations/automation.service';
+import { lateMinutes, serialize } from '@gitroom/nestjs-libraries/bolt-queue/late';
 
 type PostWithConditionals = Post & {
   integration?: Integration;
@@ -1703,6 +1704,38 @@ export class PostsService {
 
   findPopularPosts(category: string, topic?: string) {
     return this._postRepository.findPopularPosts(category, topic);
+  }
+
+  /**
+   * Bolt Advantage: a post that is still waiting long after its time (the
+   * worker was down) goes to its channel's next open queue time instead of
+   * out at once alongside every other missed post. Returns the new time, or
+   * null to publish now. Repeating posts and posts sent with "post now" are
+   * left alone.
+   */
+  async boltRequeueIfLate(orgId: string, postId: string, now = new Date()) {
+    const limit = lateMinutes();
+    if (!limit) return null;
+    const post = await this._postRepository.getPostById(postId, orgId);
+    if (!post || post.deletedAt || post.state !== 'QUEUE' || post.intervalInDays) return null;
+    if (now.getTime() - new Date(post.publishDate).getTime() < limit * 60_000) return null;
+    // created or edited after its time had passed: someone wants it out now
+    if (post.updatedAt && new Date(post.updatedAt).getTime() > new Date(post.publishDate).getTime()) return null;
+    // one channel at a time, so missed posts don't all land on the same slot
+    return serialize(post.integrationId || orgId, async () => {
+      const next = await this.findFreeDateTime(orgId, post.integrationId);
+      const at = dayjs.utc(next);
+      const when = at.isAfter(dayjs.utc(now)) ? at : dayjs.utc(now).add(5, 'minute');
+      await this._postRepository.changeDate(orgId, post.id, when.format('YYYY-MM-DDTHH:mm:00'), false, 'update');
+      return when.second(0).millisecond(0).toISOString();
+    });
+  }
+
+  /** Bolt Advantage: true when posting is paused, and the post is now held for when it's resumed. */
+  async boltHoldIfPaused(orgId: string, postId: string) {
+    if (!(await this._pauseService.isPaused(orgId))) return false;
+    await this._pauseService.hold(orgId, postId);
+    return true;
   }
 
   async findFreeDateTime(orgId: string, integrationId?: string) {
