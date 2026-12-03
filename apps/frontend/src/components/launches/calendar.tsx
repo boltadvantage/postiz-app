@@ -1,5 +1,6 @@
 'use client';
 
+import { useAllNotes } from '@gitroom/frontend/components/bolt-notes/team.note';
 import React, {
   FC,
   Fragment,
@@ -1239,6 +1240,9 @@ const CalendarItem: FC<{
   const { disableXAnalytics } = useVariables();
   const user = useUser();
   const brandMark = isBrandMark(post.integration?.providerIdentifier);
+  // Bolt Advantage: private team note marker
+  const { data: notes } = useAllNotes();
+  const note = post.group ? notes?.[post.group] : undefined;
   const showCreationMethodBadge =
     user?.impersonate &&
     post.creationMethod &&
@@ -1322,6 +1326,15 @@ const CalendarItem: FC<{
         >
           {post.tags.map((p) => p.tag.name).join(', ')}
         </div>
+        {!!note && (
+          <div
+            className="group-hover:hidden cursor-help"
+            title={`${note.text}${note.updatedBy ? `\n— ${note.updatedBy}` : ''}`}
+            aria-label="Team note"
+          >
+            📝
+          </div>
+        )}
         {copyDebugJson && (
           <div
             className={clsx(

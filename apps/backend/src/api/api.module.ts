@@ -10,6 +10,7 @@ import { BoltChannelsController } from '@gitroom/backend/api/routes/bolt-channel
 import { BoltNotifyController } from '@gitroom/backend/api/routes/bolt-notify.controller';
 import { BoltCanvaController } from '@gitroom/backend/api/routes/bolt-canva.controller';
 import { BoltCompetitorsController } from '@gitroom/backend/api/routes/bolt-competitors.controller';
+import { BoltNotesController } from '@gitroom/backend/api/routes/bolt-notes.controller';
 import { QueueController } from '@gitroom/backend/api/routes/queue.controller';
 import { InboxController } from '@gitroom/backend/api/routes/inbox.controller';
 import { AuthMiddleware } from '@gitroom/backend/services/auth/auth.middleware';
@@ -79,6 +80,7 @@ const authenticatedController = [
   BoltNotifyController,
   BoltCanvaController,
   BoltCompetitorsController,
+  BoltNotesController,
   QueueController,
   InboxController,
   AnalyticsController,
