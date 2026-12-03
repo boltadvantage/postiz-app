@@ -756,6 +756,8 @@ export const MultiMediaComponent: FC<{
   toolsStyle?: React.CSSProperties;
   information?: React.ReactNode;
   insertInContent?: (media: Array<{ id: string; path: string }>) => void;
+  // Bolt Advantage: images the post's other channels have, added with one tap
+  suggestions?: Array<{ id: string; path: string }>;
   onChange: (event: {
     target: {
       name: string;
@@ -784,6 +786,7 @@ export const MultiMediaComponent: FC<{
     information,
     mediaNotAvailable,
     insertInContent,
+    suggestions,
   } = props;
   const user = useUser();
   const modals = useModals();
@@ -927,6 +930,42 @@ export const MultiMediaComponent: FC<{
                   </div>
               ))}
             </ReactSortable>
+          )}
+          {!mediaNotAvailable && !insertInContent && !!suggestions?.length && (
+            <div className="flex gap-[10px] items-center">
+              {suggestions.map((media) => (
+                <button
+                  key={`suggest-${media.path}`}
+                  type="button"
+                  onClick={() => changeMedia(media)}
+                  title={t('add_suggested_media', 'Add this image from another channel')}
+                  className="rounded-[5px] w-[40px] h-[40px] mobile:w-[60px] mobile:h-[60px] mobile:rounded-[8px] border-2 border-dashed border-green-500/60 relative flex overflow-hidden group"
+                >
+                  {hasExtension(media?.path, 'mp4') ? (
+                    <div className="w-full h-full opacity-40 grayscale pointer-events-none">
+                      <VideoFrame url={mediaDirectory.set(media?.path)} />
+                    </div>
+                  ) : (
+                    <img
+                      className="w-full h-full object-cover opacity-40 grayscale group-hover:opacity-70 transition-opacity"
+                      src={mediaDirectory.set(media?.path)}
+                    />
+                  )}
+                  <span className="absolute inset-0 flex items-center justify-center text-green-400 text-[22px] font-[700] leading-none drop-shadow">
+                    +
+                  </span>
+                </button>
+              ))}
+              {suggestions.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => changeMedia(suggestions)}
+                  className="text-[12px] text-green-400 hover:underline whitespace-nowrap"
+                >
+                  {t('add_all_suggested_media', 'Add all')}
+                </button>
+              )}
+            </div>
           )}
         </div>
         {/* on phones the info stays with the post, the tools can move to the bottom */}

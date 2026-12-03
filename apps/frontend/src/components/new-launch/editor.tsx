@@ -153,6 +153,7 @@ export const EditorWrapper: FC<{
     setInternalValueText,
     addRemoveInternal,
     internal,
+    allInternal,
     global,
     current,
     addInternalValue,
@@ -184,6 +185,7 @@ export const EditorWrapper: FC<{
   } = useLaunchStore(
     useShallow((state) => ({
       internal: state.internal.find((p) => p.integration.id === state.current),
+      allInternal: state.internal,
       internalFromAll: state.integrations.find((p) => p.id === state.current),
       global: state.global,
       comments: state.comments,
@@ -241,6 +243,28 @@ export const EditorWrapper: FC<{
 
     return global;
   }, [internal, global]);
+
+  // Bolt Advantage: the images the other channels of this post already have,
+  // offered here as one-tap suggestions (main post only, never twice)
+  const mediaSuggestions = useMemo(() => {
+    const mine = new Set((items[0]?.media || []).map((m: any) => m?.path));
+    const sources = [
+      ...(current !== 'global' ? [global[0]?.media || []] : []),
+      ...(allInternal || [])
+        .filter((i) => i.integration.id !== current)
+        .map((i) => i.integrationValue[0]?.media || []),
+    ];
+    const seen = new Set<string>();
+    const out: any[] = [];
+    for (const list of sources) {
+      for (const m of list) {
+        if (!m?.path || mine.has(m.path) || seen.has(m.path)) continue;
+        seen.add(m.path);
+        out.push(m);
+      }
+    }
+    return out;
+  }, [items, global, allInternal, current]);
 
   // phones show one toolbar, for the post that is being edited
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
@@ -555,6 +579,7 @@ export const EditorWrapper: FC<{
                 identifier={internalFromAll?.identifier || 'global'}
                 totalChars={totalChars}
                 appendImages={appendImages(index)}
+                mediaSuggestions={index === 0 && canEdit ? mediaSuggestions : undefined}
                 dummy={dummy}
                 selectedIntegration={selectedIntegration}
                 chars={chars}
@@ -622,6 +647,7 @@ export const Editor: FC<{
   onChange: (value: string) => void;
   setImages?: (value: any[]) => void;
   appendImages?: (value: any[]) => void;
+  mediaSuggestions?: any[];
   autoComplete?: boolean;
   validateChars?: boolean;
   comments: boolean | 'no-media';
@@ -1016,6 +1042,7 @@ export const Editor: FC<{
                     label={t('attachments', 'Attachments')}
                     description=""
                     value={props.pictures}
+                    suggestions={props.mediaSuggestions}
                     dummy={dummy}
                     name="image"
                     insertInContent={
