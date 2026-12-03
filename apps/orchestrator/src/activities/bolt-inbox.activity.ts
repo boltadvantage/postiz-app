@@ -6,6 +6,7 @@ import { DmService } from '@gitroom/nestjs-libraries/bolt-inbox/dm.service';
 import { FollowsService } from '@gitroom/nestjs-libraries/bolt-inbox/follows.service';
 import { CompetitorsService } from '@gitroom/nestjs-libraries/bolt-competitors/competitors.service';
 import { QueueService } from '@gitroom/nestjs-libraries/bolt-queue/queue.service';
+import { boltWorkerBeat } from '@gitroom/orchestrator/bolt.watchdog';
 
 @Injectable()
 @Activity()
@@ -20,6 +21,7 @@ export class BoltInboxActivity {
 
   @ActivityMethod()
   async syncBoltInbox() {
+    boltWorkerBeat();
     await this._inbox.syncAll();
     await this._dms.syncAll();
     await this._follows.syncAll();

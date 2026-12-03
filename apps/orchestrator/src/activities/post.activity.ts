@@ -94,6 +94,8 @@ function reanchorInterval(post: any) {
   return { ...post, publishDate: new Date(next) };
 }
 
+import { boltWorkerBeat } from '@gitroom/orchestrator/bolt.watchdog';
+
 @Injectable()
 @Activity()
 export class PostActivity {
@@ -120,6 +122,11 @@ export class PostActivity {
       // the list can be long, the post may have been published since it was loaded
       const current = await this._postService.getPostState(post.id);
       if (current?.state !== 'QUEUE') {
+        continue;
+      }
+
+      // Bolt Advantage: posting paused → hold it for the resume, don't publish
+      if (await this._postService.boltHoldIfPaused(post.organizationId, post.id)) {
         continue;
       }
 
@@ -175,6 +182,29 @@ export class PostActivity {
     }
 
     return reanchorInterval(post);
+  }
+
+  /**
+   * Bolt Advantage: a post long past its time (the worker was down) goes to its
+   * channel's next queue time. Returns that time (ISO, UTC) or null to post now.
+   */
+  @ActivityMethod()
+  async boltRequeueIfLate(orgId: string, postId: string) {
+    boltWorkerBeat();
+    const at = await this._postService.boltRequeueIfLate(orgId, postId);
+    if (at) {
+      await this._notificationService
+        .inAppNotification(
+          orgId,
+          'A late post was moved to the queue',
+          `A scheduled post couldn't go out on time (the posting worker was down), so it was moved to its channel's next queue time, ${at.replace('T', ' ').slice(0, 16)} UTC, instead of going out at once with the other missed posts.`,
+          false,
+          true,
+          'info'
+        )
+        .catch(() => undefined);
+    }
+    return at;
   }
 
   @ActivityMethod()
