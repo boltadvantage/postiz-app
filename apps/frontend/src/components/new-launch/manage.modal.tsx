@@ -99,6 +99,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
   // Bolt Advantage: set by "Add to queue" once each channel has its slot
   const [queueReady, setQueueReady] = useState(false);
   const [queueLoading, setQueueLoading] = useState(false);
+  const [queueMenu, setQueueMenu] = useState(false);
   const postNowRef = useClickOutside<HTMLDivElement>(() => {
     setShowPostNow(false);
   });
@@ -1002,7 +1003,9 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
 
   // Bolt Advantage: give every selected channel its own next free queue time,
   // then schedule normally once the store has the per-channel dates.
-  const addToQueue = useCallback(async () => {
+  // front: take each channel's first queue time and push its queued posts back
+  const addToQueue = useCallback(async (front = false) => {
+    setQueueMenu(false);
     setQueueLoading(true);
     try {
       const picks = await Promise.all(
@@ -1023,6 +1026,20 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
           'warning'
         );
         return;
+      }
+      if (front) {
+        // every channel has a queue (checked above), so make room on each
+        for (const p of picks) {
+          const res = await fetch(`/queue/${p.integration.id}/front`, { method: 'POST' });
+          if (!res.ok) {
+            toaster.show(
+              t('queue_front_failed', 'Could not make room at the front of {{name}}\'s queue', { name: p.integration.name }),
+              'warning'
+            );
+            return;
+          }
+          p.date = (await res.json()).date;
+        }
       }
       for (const p of picks) {
         setChannelDate(p.integration.id, fromUtc(p.date));
@@ -1400,26 +1417,61 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
               !dummy &&
               (!existingData?.integration ||
                 existingData?.posts?.[0]?.state === 'DRAFT') && (
-              <button
-                disabled={
-                  selectedIntegrations.length === 0 || loading || locked || queueLoading
-                }
-                onClick={addToQueue}
-                title={t(
-                  'add_to_queue_hint',
-                  'Each channel gets its own next open time from its queue'
-                )}
-                className="relative cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 px-[20px] h-[44px] bg-btnSimple justify-center items-center flex rounded-[8px] text-[15px] font-[600] whitespace-nowrap"
-              >
-                {queueLoading && (
-                  <div className="absolute left-[50%] top-[50%] -translate-y-[50%] -translate-x-[50%]">
-                    <div className="animate-spin h-[20px] w-[20px] border-4 border-textColor border-t-transparent rounded-full" />
+              <div className="relative flex h-[44px] rounded-[8px] bg-btnSimple">
+                <button
+                  disabled={
+                    selectedIntegrations.length === 0 || loading || locked || queueLoading
+                  }
+                  onClick={() => addToQueue(false)}
+                  title={t(
+                    'add_to_queue_hint',
+                    'Each channel gets its own next open time from its queue'
+                  )}
+                  className="relative cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 ps-[20px] pe-[12px] h-full justify-center items-center flex text-[15px] font-[600] whitespace-nowrap"
+                >
+                  {queueLoading && (
+                    <div className="absolute left-[50%] top-[50%] -translate-y-[50%] -translate-x-[50%]">
+                      <div className="animate-spin h-[20px] w-[20px] border-4 border-textColor border-t-transparent rounded-full" />
+                    </div>
+                  )}
+                  <div className={clsx(queueLoading && 'invisible')}>
+                    {t('add_to_queue', 'Add to queue')}
                   </div>
+                </button>
+                <button
+                  disabled={
+                    selectedIntegrations.length === 0 || loading || locked || queueLoading
+                  }
+                  onClick={() => setQueueMenu((v) => !v)}
+                  aria-label={t('more_queue_options', 'More queue options')}
+                  className="cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 px-[10px] h-full flex items-center border-s border-black/20"
+                >
+                  <svg width="10" height="6" viewBox="0 0 10 6" fill="none">
+                    <path d="M1 1L5 5L9 1" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                </button>
+                {queueMenu && (
+                  <>
+                    <div className="fixed inset-0 z-[99]" onClick={() => setQueueMenu(false)} />
+                    <div className="absolute bottom-[calc(100%+6px)] end-0 z-[100] w-[260px] rounded-[8px] bg-newBgColorInner border border-newTableBorder shadow-lg p-[4px]">
+                      <button
+                        onClick={() => addToQueue(true)}
+                        className="w-full text-start px-[12px] py-[8px] rounded-[6px] hover:bg-boxHover"
+                      >
+                        <div className="text-[14px] font-[600]">{t('queue_next', 'Queue next')}</div>
+                        <div className="text-[12px] opacity-70">{t('add_to_front_of_queue_hint', 'Goes out first; this channel\'s queued posts each move back one time')}</div>
+                      </button>
+                      <button
+                        onClick={() => addToQueue(false)}
+                        className="w-full text-start px-[12px] py-[8px] rounded-[6px] hover:bg-boxHover"
+                      >
+                        <div className="text-[14px] font-[600]">{t('queue_last', 'Queue last')}</div>
+                        <div className="text-[12px] opacity-70">{t('add_to_end_of_queue_hint', 'Next open time on each channel')}</div>
+                      </button>
+                    </div>
+                  </>
                 )}
-                <div className={clsx(queueLoading && 'invisible')}>
-                  {t('add_to_queue', 'Add to queue')}
-                </div>
-              </button>
+              </div>
             )}
             {!addEditSets && (
               <div ref={postNowRef} className="group cursor-pointer relative">

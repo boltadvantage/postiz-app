@@ -1731,6 +1731,27 @@ export class PostsService {
     });
   }
 
+  /**
+   * Bolt Advantage: free the first queue time on a channel for a new post by
+   * moving the queued posts back one queue time each (until the first open
+   * time). Returns that first time for the new post, or null when the channel
+   * has no queue or no room.
+   */
+  async boltQueueFront(orgId: string, integrationId: string) {
+    return serialize(integrationId, async () => {
+      const plan = await this._queueService.frontPlan(orgId, integrationId);
+      if (!plan?.front) return null;
+      // latest first, so no two posts ever share a time mid-way
+      for (const m of [...plan.moves].reverse()) {
+        await this.changeDate(orgId, m.id, m.to.toISOString(), 'schedule');
+      }
+      return {
+        date: plan.front.toISOString(),
+        moved: plan.moves.map((m) => ({ id: m.id, from: m.from.toISOString(), to: m.to.toISOString() })),
+      };
+    });
+  }
+
   /** Bolt Advantage: true when posting is paused, and the post is now held for when it's resumed. */
   async boltHoldIfPaused(orgId: string, postId: string) {
     if (!(await this._pauseService.isPaused(orgId))) return false;

@@ -196,3 +196,35 @@ export function normalizeDaysOff(input: unknown): string[] {
     .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d)) && d >= today);
   return [...new Set(days)].sort().slice(0, 366);
 }
+
+export type QueuedPost = { id: string; at: Date; fixed?: boolean };
+
+/**
+ * "Add to the front of the queue": the first upcoming queue time becomes free
+ * for the new post, and the posts sitting on queue times each move back one
+ * queue time, stopping at the first open time (so a gap absorbs the push and
+ * nothing after it moves). Fixed posts (repeating ones) keep their time and
+ * their queue time is skipped. Posts at custom, non-queue times never move.
+ * `slotTimes` are the upcoming queue instants in order.
+ */
+export function planPushBack(slotTimes: Date[], posts: QueuedPost[]): { front: Date | null; moves: { id: string; from: Date; to: Date }[] } {
+  const fixed = new Set<number>();
+  const movable = new Map<number, QueuedPost[]>();
+  for (const p of posts) {
+    const k = minuteKey(p.at);
+    if (p.fixed) fixed.add(k);
+    else movable.set(k, [...(movable.get(k) || []), p]);
+  }
+  const free = slotTimes.filter((s) => !fixed.has(minuteKey(s)));
+  if (!free.length) return { front: null, moves: [] };
+  const moves: { id: string; from: Date; to: Date }[] = [];
+  for (let i = 0; i < free.length; i++) {
+    const here = movable.get(minuteKey(free[i]));
+    if (!here?.length) break;
+    const to = free[i + 1];
+    // ran past the last queue time we know of: no room to push into
+    if (!to) return { front: null, moves: [] };
+    for (const p of here) moves.push({ id: p.id, from: p.at, to });
+  }
+  return { front: free[0], moves };
+}

@@ -415,12 +415,34 @@ export class BoltQueueTool implements AgentToolInterface {
 The posting queue for every channel: weekly posting times (day 0 = Sunday, minute = minutes after midnight in the queue's timeZone), posts per day, days off, whether times auto-refresh every Sunday, the next open queue times (UTC), and this week's filled/open slots.
 Also whether ALL posting is paused ("postingPaused") and how many posts are held.
 To "add a post to the queue", take the channel's first nextOpenTimes value and schedule the post at that time with the normal scheduling tool.
+To put a post at the FRONT of a channel's queue, use boltQueueFrontTool instead.
 `,
       inputSchema: z.object({
         nextCount: z.number().int().min(1).max(20).optional().describe('How many upcoming open times per channel (default 5)'),
       }),
       outputSchema,
       execute: async (input, context) => run(() => this._api.queues(orgId(input, context), input.nextCount)),
+    });
+  }
+}
+
+@Injectable()
+export class BoltQueueFrontTool implements AgentToolInterface {
+  constructor(private _api: BoltApiService) {}
+  name = 'boltQueueFrontTool';
+  optionalOnSelfHosted = true;
+  run() {
+    return createTool({
+      id: 'boltQueueFrontTool',
+      mcp: write('Make Room at the Front of a Queue', false),
+      description: `
+Put a post at the front of one channel's queue: moves that channel's queued posts back one queue time each (stopping at the first open time; repeating posts and posts at custom times stay put) and returns the freed first time (UTC) in "time".
+Then schedule the new post at exactly that time with the normal scheduling tool. Call this once per channel.
+This reschedules other posts, so tell the user and get their confirmation first.
+`,
+      inputSchema: z.object({ integrationId: z.string() }),
+      outputSchema,
+      execute: async (input, context) => run(() => this._api.queueFront(orgId(input, context), input.integrationId)),
     });
   }
 }
@@ -651,6 +673,7 @@ export const boltTools = [
   BoltMessageSendTool,
   BoltPeopleTool,
   BoltQueueTool,
+  BoltQueueFrontTool,
   BoltQueueUpdateTool,
   BoltPostingPauseTool,
   BoltAnalyticsTool,

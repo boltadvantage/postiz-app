@@ -14,6 +14,7 @@ import {
   normalizePerDay,
   normalizeSlots,
   pickDayTimes,
+  planPushBack,
   Slot,
 } from '@gitroom/nestjs-libraries/bolt-queue/slots';
 
@@ -127,6 +128,35 @@ export class QueueService {
       horizonDays: HORIZON_DAYS,
       daysOff: new Set(q.daysOff),
     });
+  }
+
+  /**
+   * Plan "add to the front": the channel's first queue time (at least 5
+   * minutes out, so a post about to go isn't moved) and which queued posts move
+   * back one queue time to free it. Null when the channel has no active queue.
+   */
+  async frontPlan(organizationId: string, integrationId: string, now = new Date()) {
+    const q = await this.load(integrationId);
+    if (!q || q.organizationId !== organizationId || q.paused || q.slots.length === 0) {
+      return null;
+    }
+    const from = dayjs(now).add(5, 'minute').toDate();
+    const slotTimes = nextSlots({ slots: q.slots, timeZone: q.timeZone, from, count: 5000, horizonDays: HORIZON_DAYS, daysOff: new Set(q.daysOff) });
+    const posts = await this._prisma.post.findMany({
+      where: {
+        integrationId,
+        organizationId,
+        deletedAt: null,
+        parentPostId: null,
+        state: 'QUEUE',
+        publishDate: { gte: from, lte: dayjs(from).add(HORIZON_DAYS + 1, 'day').toDate() },
+      },
+      select: { id: true, publishDate: true, intervalInDays: true },
+    });
+    return planPushBack(
+      slotTimes,
+      posts.map((p) => ({ id: p.id, at: p.publishDate, fixed: !!p.intervalInDays }))
+    );
   }
 
   /** Earliest free queue time across the organization's channels (for "new post"). */

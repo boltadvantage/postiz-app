@@ -192,6 +192,11 @@ export class PublicBoltController {
     return this._api.nextOpenTimes(org.id, integrationId, Number(count) || 1);
   }
 
+  @Post('/queue/:integrationId/front')
+  front(@GetOrgFromRequest() org: Organization, @Param('integrationId') integrationId: string) {
+    return wrap(() => this._api.queueFront(org.id, integrationId));
+  }
+
   @Put('/queue/:integrationId')
   updateQueue(@GetOrgFromRequest() org: Organization, @Param('integrationId') integrationId: string, @Body() body: any) {
     return wrap(() => this._api.updateQueue(org.id, integrationId, body || {}));
