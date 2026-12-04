@@ -1455,18 +1455,18 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
                     <div className="fixed inset-0 z-[99]" onClick={() => setQueueMenu(false)} />
                     <div className="absolute bottom-[calc(100%+6px)] end-0 z-[100] w-[260px] rounded-[8px] bg-newBgColorInner border border-newTableBorder shadow-lg p-[4px]">
                       <button
-                        onClick={() => addToQueue(false)}
-                        className="w-full text-start px-[12px] py-[8px] rounded-[6px] hover:bg-boxHover"
-                      >
-                        <div className="text-[14px] font-[600]">{t('add_to_end_of_queue', 'Add to end of queue')}</div>
-                        <div className="text-[12px] opacity-70">{t('add_to_end_of_queue_hint', 'Next open time on each channel')}</div>
-                      </button>
-                      <button
                         onClick={() => addToQueue(true)}
                         className="w-full text-start px-[12px] py-[8px] rounded-[6px] hover:bg-boxHover"
                       >
-                        <div className="text-[14px] font-[600]">{t('add_to_front_of_queue', 'Add to front of queue')}</div>
+                        <div className="text-[14px] font-[600]">{t('queue_next', 'Queue next')}</div>
                         <div className="text-[12px] opacity-70">{t('add_to_front_of_queue_hint', 'Goes out first; this channel\'s queued posts each move back one time')}</div>
+                      </button>
+                      <button
+                        onClick={() => addToQueue(false)}
+                        className="w-full text-start px-[12px] py-[8px] rounded-[6px] hover:bg-boxHover"
+                      >
+                        <div className="text-[14px] font-[600]">{t('queue_last', 'Queue last')}</div>
+                        <div className="text-[12px] opacity-70">{t('add_to_end_of_queue_hint', 'Next open time on each channel')}</div>
                       </button>
                     </div>
                   </>
