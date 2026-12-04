@@ -352,6 +352,13 @@ export class BoltApiService {
     return { integrationId, times: ((await this._queue.next(orgId, integrationId, n)) || []).map(iso) };
   }
 
+  /** Push a channel's queued posts back one queue time each and return the freed first time. */
+  async queueFront(orgId: string, integrationId: string) {
+    const res = await this._posts.boltQueueFront(orgId, integrationId);
+    if (!res) throw new Error('This channel has no active queue times');
+    return { integrationId, time: res.date, moved: res.moved };
+  }
+
   async setPaused(orgId: string, paused: boolean) {
     return paused ? { paused: true, ...(await this._pause.pause(orgId)) } : { paused: false, ...(await this._posts.resumePosting(orgId)) };
   }

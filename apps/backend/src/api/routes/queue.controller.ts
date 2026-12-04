@@ -90,6 +90,14 @@ export class QueueController {
     return this._queue.suggestions(org.id, integrationId, tz);
   }
 
+  /** Free the channel's first queue time by pushing its queued posts back one time each. */
+  @Post('/:integrationId/front')
+  async front(@GetOrgFromRequest() org: Organization, @Param('integrationId') integrationId: string) {
+    const res = await this._posts.boltQueueFront(org.id, integrationId);
+    if (!res) throw new HttpException('This channel has no active queue times', 400);
+    return res;
+  }
+
   @Get('/:integrationId/next')
   async next(
     @GetOrgFromRequest() org: Organization,
