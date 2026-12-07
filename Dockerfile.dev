@@ -37,8 +37,9 @@ COPY apps/extension/package.json apps/extension/
 COPY apps/frontend/package.json apps/frontend/
 COPY apps/orchestrator/package.json apps/orchestrator/
 COPY apps/sdk/package.json apps/sdk/
-# apps/frontend's postinstall (only fetches Google Tag Manager when NEXT_PUBLIC_GTM_ID is set)
-COPY apps/frontend/scripts/fetch-gtm.mjs apps/frontend/scripts/
+# apps/frontend's postinstall scripts (they only download Google Tag Manager
+# and the ad pixels when their NEXT_PUBLIC_* ids are set)
+COPY apps/frontend/scripts/ apps/frontend/scripts/
 
 # The root postinstall runs `prisma generate`, which needs the schema. The real
 # schema changes often, so give it a fixed placeholder here (keeping this layer
