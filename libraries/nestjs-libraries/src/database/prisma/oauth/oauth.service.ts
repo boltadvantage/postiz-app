@@ -9,6 +9,7 @@ import { extractBearerToken } from '@gitroom/nestjs-libraries/chat/oauth-types';
 import { createHash } from 'crypto';
 import { OAuthApp } from '@prisma/client';
 import type { SelfHostedInstance } from '@gitroom/nestjs-libraries/chat/mcp.relay.service';
+import { MediaService } from '@gitroom/nestjs-libraries/database/prisma/media/media.service';
 
 const openAiOAuthClientId = () =>
   process.env.OPENAI_OAUTH_CLIENT_ID?.trim();
@@ -59,6 +60,16 @@ const isVerifiedHost = (host: string, verifiedDomains: string[]) =>
     (domain) => host === domain || host.endsWith('.' + domain)
   );
 
+// A static app's redirectUrl is a web address; anything else (javascript:,
+// data:) would run in our origin when the consent screen navigates to it
+const isWebUrl = (url: string) => {
+  try {
+    return ['http:', 'https:'].includes(new URL(url).protocol);
+  } catch {
+    return false;
+  }
+};
+
 type EmailClaimsApp = Pick<OAuthApp, 'clientId' | 'dynamic' | 'redirectUris'>;
 
 // Schemes a browser would execute instead of navigating away from the
@@ -74,13 +85,24 @@ const browserSchemes = [
 
 @Injectable()
 export class OAuthService {
-  constructor(private _oauthRepository: OAuthRepository) {}
+  constructor(
+    private _oauthRepository: OAuthRepository,
+    private _mediaService: MediaService
+  ) {}
 
   async getApp(orgId: string) {
     const app = await this._oauthRepository.getAppByOrgId(orgId);
     if (!app) return false;
     const { clientSecret, ...rest } = app;
     return rest;
+  }
+
+  // The app's picture comes from the organization's own media library (a
+  // 404 otherwise)
+  private async checkPicture(orgId: string, pictureId?: string) {
+    if (pictureId) {
+      await this._mediaService.getMediaStatus(orgId, pictureId);
+    }
   }
 
   async createApp(orgId: string, dto: CreateOAuthAppDto) {
@@ -91,6 +113,8 @@ export class OAuthService {
         HttpStatus.BAD_REQUEST
       );
     }
+
+    await this.checkPicture(orgId, dto.pictureId);
 
     const clientId = 'pca_' + makeSecureId(32);
     const clientSecret = 'pcs_' + makeSecureId(48);
@@ -109,6 +133,8 @@ export class OAuthService {
   }
 
   async updateApp(orgId: string, dto: UpdateOAuthAppDto) {
+    await this.checkPicture(orgId, dto.pictureId);
+
     return this._oauthRepository.updateApp(orgId, {
       ...(dto.name && { name: dto.name }),
       ...(dto.description !== undefined && { description: dto.description }),
@@ -366,6 +392,12 @@ export class OAuthService {
       if (!options?.redirectUri || !registered.includes(options.redirectUri)) {
         throw new HttpException('Invalid redirect_uri', HttpStatus.BAD_REQUEST);
       }
+    }
+
+    // Static apps redirect to their stored redirectUrl; one saved before it
+    // had to be http(s) can hold any scheme, so it is checked on every use
+    if (!app.dynamic && !isWebUrl(app.redirectUrl)) {
+      throw new HttpException('Invalid redirect_uri', HttpStatus.BAD_REQUEST);
     }
 
     const isPublicClient = this.isPublicClient(app);

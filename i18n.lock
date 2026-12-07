@@ -664,9 +664,15 @@ checksums:
     sets: a8e00731555775ef06d2d8933898c457
     invitation_link_sent: 3d67ff64ec205998378cf7c8f124799f
     could_not_send_invitation: 808475fc63732c879eb30eac5c288d6b
+    invitation_email_failed_link_copied: 24d076222b934697d820430c1b3c5d66
     send_invitation_link: 8eccac7afd966c2bf358b9e04fb02ee8
     copy_link: 57a37acfe6d7ed71d00fbbc8079fbb35
     are_you_sure_remove_team_member: fdd24783fdaefbfcd8150d51d088cc9d
+    are_you_sure_change_member_role: d04ca0b16f816a20c1ff95e01f7706ae
+    yes_change_it: 632b14f375334e8a133b7277845ad84c
+    role_updated: 73606ae9c35101f1bb518961f68559d0
+    could_not_update_role: ee9296bb7a6e4bcbc08097ef1b0ea9b0
+    role_updated_email_failed: fad0e2b4313450b15b5c90bbe9ed33a0
     admin: 90eb20f1400db82ab874744e47836dc6
     super_admin: 6f8651907beb1156db8c3bb5a7d5d791
     update_webhook: 7c761650a21097d9738cdef4a382a9d4
@@ -1095,3 +1101,46 @@ checksums:
     create_a_new_automation: 3ae9e24cacbdb106092609bd39abc505
     automation_mention_keyword: f4c81a6bed6ce0af15134644165d8503
     automation_selected_paused: ec95752ced2595b320200a972c6da537
+    search_posts: 5092d42b4d314eee558e1863c4ab39b9
+    search_posts_placeholder: f3ce1adede0c8606674cea3e12d5f4ee
+    search_posts_hint: 0d6c49dc1ae624c9ebc76cd62132c192
+    no_posts_found: 9211e717495b90d604fb35d6271def52
+    no_more_posts_found: 37b97db23a1bf8d082a2828174a31721
+    load_more: 365c2d8dfc53ac7e9188acd5274e2837
+    search_posts_from: 3d84daca8c92c8609deeab4b294b4afb
+    search_posts_to: 24ef32707b456cff90a91d438df59bbe
+    existing_channels_plan_quota: 9464b9df9ee862a16f61d2a6dbddd095
+    no_channels_left_in_plan: 3c14e3deef3471923548ed0867f0f368
+    select_pages: 9aea2030d182097a1eab00404bb5fca0
+    select_locations: 53663eea473d4032981554bad0391f2f
+    select_instagram_accounts: fd7bd3fdcb7b8e43310f05b5ce6eb32e
+    select_linkedin_pages: f4fb6f646aceb968dfc5903fb0b6f626
+    configure_your_channels: dfad098bd73e9a92b4d307849449081f
+    select_the_pages_or_accounts: bd8d3c689d2b777a8b72e04b63abe73c
+    some_pages_could_not_be_added: 4cdd2c3e1219cd79c2729b960bf891df
+    no_clips_rendered: 734a7e3d505247fafbb7969765d01560
+    clips_count: 220af071c3a64e4ec952db08968de4e3
+    open_media: 709b44783ba116be74c3f27dc17289ec
+    design_editor_image_not_saved: a0fb2f02e69df3fc75d734ae87f07f5d
+    credits_usage: 9ee126f9eeb9a2ecc83946e21c61eedb
+    now: f9f05e65ff7ddc4eee817a792a0bae3a
+    previous_period: b53b793ab929e364ecc20d8b15c694e9
+    next_period: aa98c0595afc2b75886531e6d77d8415
+    no_credits_usage: 32f4122ae685941867910618bfb7f036
+    type: f04471a7ddac844b9ad145eb9911ef75
+    amount: a0ae9c6ff98b57475cdce56f66066aa4
+    granted_type: c3d252ad64c88fa3a8248ca377ef77af
+    credits_usage_tab: 9ee126f9eeb9a2ecc83946e21c61eedb
+    grant_credits_tab: 5b6e1ec53bae9af5086f1321d40f0a91
+    review_ask_title: a36df45354e3d3195c35b73b3d444e27
+    review_ask_description: 2938d365c1ee0c7ba1df332f0139ac83
+    review_ask_button: 56c5c6244b49efbab1c3ab03abc78633
+    review_ask_stop_title: 89d73a853ac2206d14ef4d18d88dfae9
+    review_ask_stop_button: 910d48d31e7c7ce132cc521836e25aa5
+    review_ask_stop_done: c0e2183d886d5a72d873efd99b0109ce
+    review_ask_link_invalid: 207db961156ccd178de206c9b600a37f
+    play: 027e225503c43b6e9cc9698e70c2736a
+    stop: 4c4b4d44708ba05fe8726cbc80122228
+    tiktok_music_library_only: 579057f214606ce46f6687a390e08b58
+    tiktok_music_preview_unavailable: 5a96edd920b6cde71032b178decdc71b
+    instagram_audio_preview_unavailable: 5a96edd920b6cde71032b178decdc71b

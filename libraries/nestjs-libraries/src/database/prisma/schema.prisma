@@ -119,6 +119,13 @@ model User {
   sendSuccessEmails     Boolean              @default(true)
   sendFailureEmails     Boolean              @default(true)
   sendStreakEmails      Boolean              @default(true)
+  reviewAskCount        Int                  @default(0)
+  reviewAskedAt         DateTime?
+  reviewClickedAt       DateTime?
+  reviewOptOutAt        DateTime?
+  reviewBannerClosedAt  DateTime?
+  // sign-in tokens issued before it are refused (password reset, activation)
+  sessionsValidAfter    DateTime?
   oauthAuthorizations   OAuthAuthorization[]
   twoFactor             UserTwoFactor?
 
@@ -647,6 +654,8 @@ model Credits {
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
   type           String       @default("ai_images")
+  mediaId        String?
+  source         String?
   organization   Organization @relation(fields: [organizationId], references: [id])
 
   @@index([organizationId])
@@ -838,6 +847,7 @@ model Post {
   parentPostId               String?
   releaseId                  String?
   releaseURL                 String?
+  publishedAt                DateTime?
   // the automation that runs on the comments of this post, a plain column
   // without a foreign key so adding it never locks the posts table
   automationId               String?

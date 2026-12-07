@@ -116,9 +116,19 @@ export class ThirdPartyController {
       throw new HttpException('Invalid identifier', 400);
     }
 
-    // Bolt Advantage: only the integration's own methods may be called by
-    // name, never inherited ones (Object.prototype, the abstract base) or
-    // private helpers; the call also receives the decrypted API key.
+    // only methods marked @DashboardFunction may be called from the dashboard
+    if (
+      !this._thirdPartyManager.isDashboardCallable(
+        thirdPartyInstance.instance,
+        functionName
+      )
+    ) {
+      throw new HttpException('Invalid function', 400);
+    }
+
+    // Bolt Advantage: and only the integration's own methods, never inherited
+    // ones (Object.prototype, the abstract base) or private helpers; the call
+    // also receives the decrypted API key.
     const instance = thirdPartyInstance.instance;
     const proto = instance && Object.getPrototypeOf(instance);
     const callable =

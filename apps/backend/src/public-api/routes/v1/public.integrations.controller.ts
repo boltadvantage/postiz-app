@@ -401,6 +401,12 @@ export class PublicIntegrationsController {
 
       await ioRedis.set(`organization:${state}`, org.id, 'EX', 3600);
       await ioRedis.set(`login:${state}`, codeVerifier, 'EX', 3600);
+      await ioRedis.set(
+        `provider:${state}`,
+        integrationProvider.identifier,
+        'EX',
+        3600
+      );
 
       return { url };
     } catch (err) {
@@ -422,7 +428,8 @@ export class PublicIntegrationsController {
       return await this._integrationService.createConnectLink(
         org.id,
         body.integration,
-        body.redirectUrl
+        body.redirectUrl,
+        body.allowMultiple
       );
     } catch (err) {
       // Refused integrations keep this route's { msg } error shape

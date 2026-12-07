@@ -55,7 +55,10 @@ export class AuthMiddleware implements NestMiddleware {
     private _twoFactorService: TwoFactorService
   ) {}
   async use(req: Request, res: Response, next: NextFunction) {
-    const auth = req.headers.auth || req.cookies.auth;
+    // The browser's own (httpOnly) session first: a page can set the header,
+    // so it never replaces the visitor's account. Clients without cookies
+    // (the mobile app) send the header
+    const auth = req.cookies.auth || req.headers.auth;
     if (!auth) {
       throw new HttpForbiddenException();
     }
@@ -77,6 +80,11 @@ export class AuthMiddleware implements NestMiddleware {
       }
 
       if (!user.activated) {
+        throw new HttpForbiddenException();
+      }
+
+      // signed before the password was reset or the account was activated
+      if (AuthService.issuedBefore(payload, user.sessionsValidAfter)) {
         throw new HttpForbiddenException();
       }
 
