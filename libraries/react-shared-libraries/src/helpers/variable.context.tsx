@@ -20,6 +20,10 @@ interface VariableContextInterface {
   discordUrl: string;
   uploadDirectory: string;
   facebookPixel: string;
+  xPixel: string;
+  xPixelEvents: string;
+  linkedinPixel: string;
+  linkedinPixelEvents: string;
   telegramBotName: string;
   neynarClientId: string;
   appleClientId: string;
@@ -58,6 +62,10 @@ const VariableContext = createContext({
   isSecured: false,
   telegramBotName: '',
   facebookPixel: '',
+  xPixel: '',
+  xPixelEvents: '',
+  linkedinPixel: '',
+  linkedinPixelEvents: '',
   neynarClientId: '',
   appleClientId: '',
   disableImageCompression: false,

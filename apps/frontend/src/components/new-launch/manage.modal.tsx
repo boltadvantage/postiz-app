@@ -105,7 +105,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
   });
   const { data: shortlinkPreferenceData } = useShortlinkPreference();
 
-  const { addEditSets, mutate, customClose, dummy } = props;
+  const { addEditSets, mutate, customClose, dummy, onClose } = props;
 
   // Bolt Advantage: private team note, saved with the post (null = untouched)
   const { data: savedNote } = useSavedNote(existingData?.group, !!dummy);
@@ -290,7 +290,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
         customClose();
         return;
       }
-      modal.closeAll();
+      (onClose || modal.closeAll)();
     }
   }, [activateExitButton, dummy]);
 
@@ -365,7 +365,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
         )
       );
       mutate();
-      modal.closeAll();
+      (onClose || modal.closeAll)();
       return;
     }
 
@@ -391,7 +391,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
       method: 'DELETE',
     });
     mutate();
-    modal.closeAll();
+    (onClose || modal.closeAll)();
     return;
   }, [existingData, mutate, modal, integrations, date, channelDates]);
 
@@ -980,7 +980,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
         }
 
         if (!addEditSets) {
-          modal.closeAll();
+          (onClose || modal.closeAll)();
         }
       }
     },

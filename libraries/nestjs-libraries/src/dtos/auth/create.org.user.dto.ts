@@ -1,7 +1,9 @@
 import {
+  IsBoolean,
   IsDefined,
   IsEmail,
   IsIn,
+  IsOptional,
   IsString,
   MaxLength,
   MinLength,
@@ -14,7 +16,9 @@ export class CreateOrgUserDto {
   @MinLength(3)
   @MaxLength(64)
   @IsDefined()
-  @ValidateIf((o) => !o.providerToken)
+  // an email sign-up always has its own password and address, whatever
+  // else the body carries
+  @ValidateIf((o) => o.provider === 'LOCAL' || !o.providerToken)
   password: string;
 
   @IsIn([
@@ -36,7 +40,7 @@ export class CreateOrgUserDto {
 
   @IsEmail()
   @IsDefined()
-  @ValidateIf((o) => !o.providerToken)
+  @ValidateIf((o) => o.provider === 'LOCAL' || !o.providerToken)
   email: string;
 
   @IsString()
@@ -50,4 +54,11 @@ export class CreateOrgUserDto {
   // Click ids of attribution tools (LeadJourney, ...) by the URL parameter
   // the app kept them from, checked by AttributionService
   attribution?: Record<string, string>;
+
+  // Sent by the web app when it runs the ads pixels (the mobile app doesn't):
+  // the sign-up goes to the platforms from the server, where the email is
+  // known, and the response gives the browser pixels the same event id
+  @IsOptional()
+  @IsBoolean()
+  trackSignup?: boolean;
 }
