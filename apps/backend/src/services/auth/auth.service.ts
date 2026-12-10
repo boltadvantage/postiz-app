@@ -309,6 +309,7 @@ export class AuthService {
     const resetValues = AuthChecker.signJWT(
       {
         id: user.id,
+        type: 'forgot',
         expires: dayjs().add(20, 'minutes').format('YYYY-MM-DD HH:mm:ss'),
       },
       // it carries the user id, so it is only good for as long as the link
@@ -323,7 +324,7 @@ export class AuthService {
   }
 
   async forgotReturn(body: ForgotReturnPasswordDto) {
-    let user: { id: string; expires: string };
+    let user: { id: string; type: string; expires: string };
     try {
       user = AuthChecker.verifyJWT(body.token) as typeof user;
     } catch {
@@ -331,9 +332,10 @@ export class AuthService {
       return false;
     }
 
-    // Bolt Advantage: require the reset link's own expiry claim, so a session
-    // token or 2FA login challenge can't be replayed here as a reset token.
+    // only a reset link's token (type 'forgot', with its own expiry) may set
+    // a password: never a session, an activation link or a 2FA login challenge
     if (
+      user.type !== 'forgot' ||
       typeof user.id !== 'string' ||
       !user.expires ||
       dayjs(user.expires).isBefore(dayjs())
