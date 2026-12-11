@@ -13,7 +13,7 @@ import { useToaster } from '@gitroom/react/toaster/toaster';
 import { useT } from '@gitroom/react/translation/get.transation.service.client';
 import { LoadingComponent } from '@gitroom/frontend/components/layout/loading';
 import { deleteDialog } from '@gitroom/react/helpers/delete.dialog';
-import { Channel, ChannelSwitches, FollowSetting, HoldButton, Person, PersonPanel, pretty, ProblemNote, SelectionBar, selectedPeople, Status } from '@gitroom/frontend/components/bolt-inbox/shared';
+import { Channel, ChannelSwitches, FollowSetting, HoldButton, Pager, Person, PersonPanel, pretty, ProblemNote, SelectionBar, selectedPeople, Status } from '@gitroom/frontend/components/bolt-inbox/shared';
 import { Follows } from '@gitroom/frontend/components/bolt-inbox/follows';
 import { AlertWords } from '@gitroom/frontend/components/bolt-inbox/alert.words';
 import { alertRanges } from '@gitroom/nestjs-libraries/bolt-inbox/alert-words';
@@ -723,6 +723,7 @@ export const Inbox = () => {
               people={allMatching ? matchingPeople || [] : selectedPeople(data.items, selected)}
               allTags={(tags || []).map((x) => x.tag)}
               onPeopleSaved={() => (refresh(), mutateMatchingPeople())}
+              pager={<Pager page={page} pages={data.pages} total={data.total} perPage={50} onPage={setPage} />}
             />
             {data.items.map((item) => (
               <Row
@@ -738,11 +739,7 @@ export const Inbox = () => {
           </>
         )}
         {view === 'mentions' && !!data && data.pages > 1 && (
-          <div className="flex gap-[8px] justify-end text-[13px]">
-            <button type="button" disabled={page === 0} onClick={() => setPage(page - 1)} className="px-[10px] h-[28px] rounded-[6px] border border-newTableBorder disabled:opacity-40">{t('previous', 'Previous')}</button>
-            <span className="self-center text-textItemBlur">{page + 1} / {data.pages}</span>
-            <button type="button" disabled={page >= data.pages - 1} onClick={() => setPage(page + 1)} className="px-[10px] h-[28px] rounded-[6px] border border-newTableBorder disabled:opacity-40">{t('next', 'Next')}</button>
-          </div>
+          <Pager page={page} pages={data.pages} total={data.total} perPage={50} onPage={setPage} toTop className="justify-end" />
         )}
       </div>
     </div>

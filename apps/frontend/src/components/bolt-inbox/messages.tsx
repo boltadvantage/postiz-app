@@ -10,7 +10,7 @@ import { useFetch } from '@gitroom/helpers/utils/custom.fetch';
 import { useToaster } from '@gitroom/react/toaster/toaster';
 import { useT } from '@gitroom/react/translation/get.transation.service.client';
 import { LoadingComponent } from '@gitroom/frontend/components/layout/loading';
-import { Channel as InboxChannel, Person as InboxPerson, PersonPanel, pretty, ProblemNote, SelectionBar, selectedPeople, Status as InboxStatus } from '@gitroom/frontend/components/bolt-inbox/shared';
+import { Channel as InboxChannel, Pager, Person as InboxPerson, PersonPanel, pretty, ProblemNote, SelectionBar, selectedPeople, Status as InboxStatus } from '@gitroom/frontend/components/bolt-inbox/shared';
 import { ChannelAvatar } from '@gitroom/frontend/components/bolt-shared/channel.avatar';
 
 type Conversation = {
@@ -253,6 +253,7 @@ export const Messages: FC<{
                   people={selectedPeople(data.conversations, selected)}
                   allTags={allTags}
                   onPeopleSaved={changed}
+                  pager={<Pager page={page} pages={data.pages} total={data.total} perPage={40} onPage={setPage} />}
                 />
               </div>
               {data.conversations.map((c) => (
@@ -289,11 +290,7 @@ export const Messages: FC<{
             </>
           )}
           {!!data && data.pages > 1 && (
-            <div className="flex gap-[8px] justify-center p-[8px] text-[12px]">
-              <button type="button" disabled={page === 0} onClick={() => setPage(page - 1)} className="px-[10px] h-[26px] rounded-[6px] border border-newTableBorder disabled:opacity-40">{t('previous', 'Previous')}</button>
-              <span className="self-center text-textItemBlur">{page + 1} / {data.pages}</span>
-              <button type="button" disabled={page >= data.pages - 1} onClick={() => setPage(page + 1)} className="px-[10px] h-[26px] rounded-[6px] border border-newTableBorder disabled:opacity-40">{t('next', 'Next')}</button>
-            </div>
+            <Pager page={page} pages={data.pages} total={data.total} perPage={40} onPage={setPage} toTop className="justify-center flex-wrap p-[8px]" />
           )}
         </div>
         {open ? (

@@ -10,7 +10,7 @@ import { useFetch } from '@gitroom/helpers/utils/custom.fetch';
 import { useToaster } from '@gitroom/react/toaster/toaster';
 import { useT } from '@gitroom/react/translation/get.transation.service.client';
 import { LoadingComponent } from '@gitroom/frontend/components/layout/loading';
-import { Channel, Person, PersonPanel, SelectionBar, selectedPeople, Status } from '@gitroom/frontend/components/bolt-inbox/shared';
+import { Channel, Pager, Person, PersonPanel, SelectionBar, selectedPeople, Status } from '@gitroom/frontend/components/bolt-inbox/shared';
 
 type Follow = {
   id: string;
@@ -184,6 +184,7 @@ export const Follows: FC<{
         people={selectedPeople(data.items, selected)}
         allTags={allTags}
         onPeopleSaved={refresh}
+        pager={<Pager page={page} pages={data.pages} total={data.total} perPage={50} onPage={setPage} />}
       />
       {data.items.map((f) => (
         <FollowRow
@@ -196,13 +197,7 @@ export const Follows: FC<{
           refresh={refresh}
         />
       ))}
-      {data.pages > 1 && (
-        <div className="flex gap-[8px] justify-end text-[13px]">
-          <button type="button" disabled={page === 0} onClick={() => setPage(page - 1)} className="px-[10px] h-[28px] rounded-[6px] border border-newTableBorder disabled:opacity-40">{t('previous', 'Previous')}</button>
-          <span className="self-center text-textItemBlur">{page + 1} / {data.pages}</span>
-          <button type="button" disabled={page >= data.pages - 1} onClick={() => setPage(page + 1)} className="px-[10px] h-[28px] rounded-[6px] border border-newTableBorder disabled:opacity-40">{t('next', 'Next')}</button>
-        </div>
-      )}
+      {data.pages > 1 && <Pager page={page} pages={data.pages} total={data.total} perPage={50} onPage={setPage} toTop className="justify-end" />}
     </>
   );
 };

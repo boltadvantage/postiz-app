@@ -9,6 +9,9 @@ import { postBatches } from '@gitroom/nestjs-libraries/chat/tools/post.batches';
 import { AllProvidersSettings } from '@gitroom/nestjs-libraries/dtos/posts/providers-settings/all.providers.settings';
 import { Integration } from '@prisma/client';
 import { checkAuth } from '@gitroom/nestjs-libraries/chat/auth.context';
+import { POSTS_WIDGET_URI } from '@gitroom/nestjs-libraries/chat/ui/posts.widget';
+import dayjs from 'dayjs';
+import utc from 'dayjs/plugin/utc';
 import {
   ValidUrlExtension,
   ValidUrlPath,
@@ -59,6 +62,8 @@ export const toMedia = (
         thumbnailTimestamp: a.thumbnailTimestamp,
       };
 
+dayjs.extend(utc);
+
 @Injectable()
 export class IntegrationSchedulePostTool implements AgentToolInterface {
   constructor(
@@ -77,6 +82,12 @@ export class IntegrationSchedulePostTool implements AgentToolInterface {
           destructiveHint: true,
           idempotentHint: false,
           openWorldHint: true,
+        },
+        // apps that support MCP Apps show the created posts in a widget
+        _meta: {
+          ui: {
+            resourceUri: POSTS_WIDGET_URI,
+          },
         },
       },
       description: `
@@ -125,7 +136,7 @@ If validation fails, the result contains output.errors describing what to fix; t
                     content: z
                       .string()
                       .describe(
-                        "The content of the post, HTML, Each line must be wrapped in <p> here is the possible tags: h1, h2, h3, u, strong, li, ul, p (you can't have u and strong together), img (<img src=\"...\">) only when the integration rules say pictures go inside the content, and span only for a mention in the exact format given by a mention tool from the integrationSchema tools"
+                        'The content of the post, HTML, Each line must be wrapped in <p> here is the possible tags: h1, h2, h3, u, strong, li, ul, p (you can\'t have u and strong together), img (<img src="...">) only when the integration rules say pictures go inside the content, and span only for a mention in the exact format given by a mention tool from the integrationSchema tools'
                       ),
                     attachments: z
                       .array(attachment)
@@ -168,6 +179,27 @@ If validation fails, the result contains output.errors describing what to fix; t
                 .describe(
                   'Public preview page of the created post, share it with the user'
                 ),
+              integrationName: z.string().optional(),
+              platform: z.string().optional(),
+              integrationPicture: z
+                .string()
+                .nullable()
+                .optional()
+                .describe(
+                  "The channel's profile picture URL, null when it has none"
+                ),
+              // what was created, for the posts widget: hosts don't all send
+              // the tool input to the widget
+              publishDate: z.string().optional().describe('UTC time'),
+              type: z.enum(['draft', 'schedule', 'now']).optional(),
+              content: z
+                .string()
+                .optional()
+                .describe('The content of the post'),
+              attachments: z
+                .array(attachment)
+                .optional()
+                .describe('The media of the post'),
             })
           )
           .or(z.object({ errors: z.string() })),
@@ -262,7 +294,10 @@ If validation fails, the result contains output.errors describing what to fix; t
               integration,
               group: makeId(10),
               settings: post.settings.reduce(
-                (acc: AllProvidersSettings, s: { key: string; value: any }) => ({
+                (
+                  acc: AllProvidersSettings,
+                  s: { key: string; value: any }
+                ) => ({
                   ...acc,
                   [s.key]: s.value,
                 }),
@@ -282,19 +317,39 @@ If validation fails, the result contains output.errors describing what to fix; t
             };
           });
 
-          const output = await this._postsService.createPost(organizationId, {
-            date: bucket[0].date,
-            type: bucket[0].type as 'draft' | 'schedule' | 'now',
-            shortLink: bucket.some((p: any) => p.shortLink),
-            tags: [],
-            posts: channelPosts,
-          }, 'MCP');
+          const output = await this._postsService.createPost(
+            organizationId,
+            {
+              date: bucket[0].date,
+              type: bucket[0].type as 'draft' | 'schedule' | 'now',
+              shortLink: bucket.some((p: any) => p.shortLink),
+              tags: [],
+              posts: channelPosts,
+            },
+            'MCP'
+          );
           // Same public preview page the calendar "Preview Post" button opens.
+          // Bolt Advantage: one result per channel of the batch, matched by
+          // channel id, so each gets its own channel details for the widget
           finalOutput.push(
-            ...output.map((p) => ({
-              ...p,
-              previewUrl: `${process.env.FRONTEND_URL}/p/${p.postId}?share=true`,
-            }))
+            ...output.map((p: any, i: number) => {
+              const post: any =
+                bucket.find((b: any) => b.integrationId === p.integration) ||
+                bucket[i];
+              const integration = integrations[post.integrationId];
+              return {
+                ...p,
+                previewUrl: `${process.env.FRONTEND_URL}/p/${p.postId}?share=true`,
+                // the channel, as postsListTool names it
+                integrationName: integration.name,
+                platform: integration.providerIdentifier,
+                integrationPicture: integration.picture || null,
+                publishDate: dayjs.utc(post.date).format('YYYY-MM-DDTHH:mm:ss'),
+                type: post.type,
+                content: post.postsAndComments[0]?.content || '',
+                attachments: post.postsAndComments[0]?.attachments || [],
+              };
+            })
           );
         }
 

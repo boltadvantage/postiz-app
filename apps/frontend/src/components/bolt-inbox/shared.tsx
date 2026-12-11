@@ -256,6 +256,48 @@ export const selectedPeople = (items: Array<{ id: string; person: Person | null 
   return [...byId.values()];
 };
 
+/**
+ * Which page of a list you're on ("51–100 of 248") with Previous / Next. Shown
+ * above the list and again below it; the bottom one scrolls back to the top.
+ */
+export const Pager: FC<{ page: number; pages: number; total: number; perPage: number; onPage: (page: number) => void; toTop?: boolean; className?: string }> = ({
+  page,
+  pages,
+  total,
+  perPage,
+  onPage,
+  toTop,
+  className,
+}) => {
+  const t = useT();
+  const ref = useRef<HTMLDivElement>(null);
+  if (!total) return null;
+  const go = (p: number) => {
+    onPage(Math.max(0, Math.min(pages - 1, p)));
+    if (toTop) {
+      const scroller = ref.current?.closest('.overflow-y-auto');
+      scroller ? scroller.scrollTo({ top: 0 }) : window.scrollTo({ top: 0 });
+    }
+  };
+  const from = page * perPage + 1;
+  const to = Math.min(total, (page + 1) * perPage);
+  const btn = 'px-[8px] h-[26px] rounded-[6px] border border-newTableBorder disabled:opacity-40';
+  return (
+    <div ref={ref} className={clsx('flex items-center gap-[6px] text-[12px]', className)}>
+      <span className="text-textItemBlur whitespace-nowrap">{t('showing_range', '{{from}}–{{to}} of {{total}}', { from, to, total })}</span>
+      {pages > 1 && (
+        <>
+          <button type="button" disabled={page === 0} onClick={() => go(0)} className={btn} title={t('first_page', 'First page')}>«</button>
+          <button type="button" disabled={page === 0} onClick={() => go(page - 1)} className={btn}>{t('previous', 'Previous')}</button>
+          <span className="text-textItemBlur whitespace-nowrap">{t('page_n_of', 'Page {{n}} of {{pages}}', { n: page + 1, pages })}</span>
+          <button type="button" disabled={page >= pages - 1} onClick={() => go(page + 1)} className={btn}>{t('next', 'Next')}</button>
+          <button type="button" disabled={page >= pages - 1} onClick={() => go(pages - 1)} className={btn} title={t('last_page', 'Last page')}>»</button>
+        </>
+      )}
+    </div>
+  );
+};
+
 export const SelectionBar: FC<{
   count: number;
   pageCount: number;
@@ -271,7 +313,9 @@ export const SelectionBar: FC<{
   total?: number;
   allMatching?: boolean;
   onAllMatching?: (on: boolean) => void;
-}> = ({ count, pageCount, archived, busy, onAll, onAction, people, allTags, onPeopleSaved, total, allMatching, onAllMatching }) => {
+  /** which page of the list this is, shown at the end of the bar */
+  pager?: React.ReactNode;
+}> = ({ count, pageCount, archived, busy, onAll, onAction, people, allTags, onPeopleSaved, total, allMatching, onAllMatching, pager }) => {
   const t = useT();
   const [bulk, setBulk] = useState(false);
   useEffect(() => {
@@ -323,6 +367,7 @@ export const SelectionBar: FC<{
           <button type="button" onClick={() => onAll(false)} className="px-[8px] h-[28px] underline">{t('clear', 'Clear')}</button>
         </>
       )}
+      {pager && <div className="ms-auto">{pager}</div>}
       {bulk && people && onPeopleSaved && !!people.length && (
         <BulkPeople people={people} allTags={allTags || []} onSaved={onPeopleSaved} onClose={() => setBulk(false)} />
       )}
