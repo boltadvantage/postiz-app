@@ -18,6 +18,37 @@ import { Rules } from '@gitroom/nestjs-libraries/chat/rules.description.decorato
 import { DashboardFunction } from '@gitroom/nestjs-libraries/integrations/dashboard.function.decorator';
 import { BadBody } from '@gitroom/nestjs-libraries/integrations/social.abstract';
 
+// Bolt Advantage: LinkedIn only grants the Community Management API (needed to
+// post as a Page) to an app that has no other products, so Pages can use their
+// own LinkedIn app: set LINKEDIN_PAGE_CLIENT_ID / LINKEDIN_PAGE_CLIENT_SECRET.
+// That app can't have "Sign In with LinkedIn" (openid, profile), so the member
+// is then read from /v2/me (r_basicprofile, part of Community Management).
+// Without them, Pages share the LinkedIn app as before.
+const ownPageApp = () => !!process.env.LINKEDIN_PAGE_CLIENT_ID;
+export const linkedinPageApp = () =>
+  ownPageApp()
+    ? { id: process.env.LINKEDIN_PAGE_CLIENT_ID!, secret: process.env.LINKEDIN_PAGE_CLIENT_SECRET! }
+    : { id: process.env.LINKEDIN_CLIENT_ID!, secret: process.env.LINKEDIN_CLIENT_SECRET! };
+export const linkedinPageScopes = (own: boolean) => [
+  ...(own ? [] : ['openid', 'profile']),
+  'w_member_social',
+  'r_basicprofile',
+  'rw_organization_admin',
+  'w_organization_social',
+  'r_organization_social',
+];
+/** The member's id, name, picture and vanity name from /v2/me, as /v2/userinfo would give them. */
+export const memberFromMe = (me: any) => {
+  const images = me?.profilePicture?.['displayImage~']?.elements || [];
+  const picture = images[images.length - 1]?.identifiers?.[0]?.identifier;
+  return {
+    id: me?.id as string | undefined,
+    name: [me?.localizedFirstName, me?.localizedLastName].filter(Boolean).join(' '),
+    picture: picture as string | undefined,
+    vanityName: me?.vanityName as string | undefined,
+  };
+};
+
 @Rules(
   'LinkedIn can have maximum one attachment when selecting video, when choosing a carousel on LinkedIn minimum amount of attachment must be two, and only pictures, if uploading a video, LinkedIn can have only one attachment'
 )
@@ -34,15 +65,7 @@ export class LinkedinPageProvider
   // LinkedIn keeps 12 months of statistics, so the previous period loads too
   analyticsPreviousPeriod = true;
   override maxConcurrentJob = 2; // LinkedIn Page has professional posting limits
-  override scopes = [
-    'openid',
-    'profile',
-    'w_member_social',
-    'r_basicprofile',
-    'rw_organization_admin',
-    'w_organization_social',
-    'r_organization_social',
-  ];
+  override scopes = linkedinPageScopes(ownPageApp());
 
   override editor = 'normal' as const;
 
@@ -62,31 +85,13 @@ export class LinkedinPageProvider
         body: new URLSearchParams({
           grant_type: 'refresh_token',
           refresh_token,
-          client_id: process.env.LINKEDIN_CLIENT_ID!,
-          client_secret: process.env.LINKEDIN_CLIENT_SECRET!,
+          client_id: linkedinPageApp().id,
+          client_secret: linkedinPageApp().secret,
         }),
       })
     ).json();
 
-    const { vanityName } = await (
-      await fetch('https://api.linkedin.com/v2/me', {
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-        },
-      })
-    ).json();
-
-    const {
-      name,
-      sub: id,
-      picture,
-    } = await (
-      await fetch('https://api.linkedin.com/v2/userinfo', {
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-        },
-      })
-    ).json();
+    const { id, name, picture, vanityName } = await this.member(accessToken);
 
     return {
       id,
@@ -133,7 +138,7 @@ export class LinkedinPageProvider
     const state = makeSecureId(6);
     const codeVerifier = makeSecureId(30);
     const url = `https://www.linkedin.com/oauth/v2/authorization?response_type=code&prompt=none&client_id=${
-      process.env.LINKEDIN_CLIENT_ID
+      linkedinPageApp().id
     }&redirect_uri=${encodeURIComponent(
       `${process.env.FRONTEND_URL}/integrations/social/linkedin-page`
     )}&state=${state}&scope=${encodeURIComponent(this.scopes.join(' '))}`;
@@ -234,8 +239,8 @@ export class LinkedinPageProvider
       'redirect_uri',
       `${process.env.FRONTEND_URL}/integrations/social/linkedin-page`
     );
-    body.append('client_id', process.env.LINKEDIN_CLIENT_ID!);
-    body.append('client_secret', process.env.LINKEDIN_CLIENT_SECRET!);
+    body.append('client_id', linkedinPageApp().id);
+    body.append('client_secret', linkedinPageApp().secret);
 
     const {
       access_token: accessToken,
@@ -254,25 +259,7 @@ export class LinkedinPageProvider
 
     this.checkScopes(this.scopes, scope);
 
-    const {
-      name,
-      sub: id,
-      picture,
-    } = await (
-      await fetch('https://api.linkedin.com/v2/userinfo', {
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-        },
-      })
-    ).json();
-
-    const { vanityName } = await (
-      await fetch('https://api.linkedin.com/v2/me', {
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-        },
-      })
-    ).json();
+    const { id, name, picture, vanityName } = await this.member(accessToken);
 
     // without the member id every failed lookup would share one placeholder,
     // and with it the tokens of every channel connected that way
@@ -291,6 +278,17 @@ export class LinkedinPageProvider
       picture,
       username: vanityName,
     };
+  }
+
+  /** Who signed in: from OpenID's /v2/userinfo, or /v2/me alone when Pages have their own app. */
+  private async member(accessToken: string) {
+    const get = async (url: string) => (await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } })).json();
+    if (ownPageApp()) {
+      return memberFromMe(await get('https://api.linkedin.com/v2/me?projection=(id,localizedFirstName,localizedLastName,vanityName,profilePicture(displayImage~:playableStreams))'));
+    }
+    const { name, sub: id, picture } = await get('https://api.linkedin.com/v2/userinfo');
+    const { vanityName } = await get('https://api.linkedin.com/v2/me');
+    return { id: id as string | undefined, name: name as string, picture: picture as string | undefined, vanityName: vanityName as string | undefined };
   }
 
   // Organization ids are numeric, the member id and its placeholder are not.
