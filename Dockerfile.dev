@@ -4,7 +4,7 @@
 # Build tools stay in the build stages and never reach the runtime image.
 
 # ---- runtime base: what the running container needs, rarely changes ----
-FROM node:22.23.4-bookworm-slim AS runtime
+FROM node:22.24.0-bookworm-slim AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends \
     bash \
     nginx \
@@ -21,7 +21,7 @@ RUN npm --no-update-notifier --no-fund --global install pnpm@10.6.1 pm2
 RUN cd /tmp && pnpm dlx prisma@6.5.0 --version && rm -rf /tmp/*
 
 # ---- deps: install from the manifests only ----
-FROM node:22.23.4-bookworm-slim AS deps
+FROM node:22.24.0-bookworm-slim AS deps
 RUN apt-get update && apt-get install -y --no-install-recommends \
     g++ \
     make \
