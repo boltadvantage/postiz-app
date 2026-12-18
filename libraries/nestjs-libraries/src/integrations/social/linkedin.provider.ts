@@ -21,6 +21,7 @@ import { Integration } from '@prisma/client';
 import { PostPlug } from '@gitroom/helpers/decorators/post.plug';
 import { LinkedinDto } from '@gitroom/nestjs-libraries/dtos/posts/providers-settings/linkedin.dto';
 import imageToPDF from 'image-to-pdf';
+import { fetchLinkPreview } from '@gitroom/nestjs-libraries/openai/extract.content.service';
 import { Readable } from 'stream';
 import { Rules } from '@gitroom/nestjs-libraries/chat/rules.description.decorator';
 import { Tool } from '@gitroom/nestjs-libraries/integrations/tool.decorator';
@@ -29,6 +30,13 @@ import { DashboardFunction } from '@gitroom/nestjs-libraries/integrations/dashbo
 // The Marketing API version of the /rest endpoints, LinkedIn serves a version
 // for a year: https://learn.microsoft.com/en-us/linkedin/marketing/versioning
 export const LINKEDIN_API_VERSION = '202611';
+
+type LinkedinArticle = {
+  source: string;
+  title: string;
+  description?: string;
+  thumbnail?: string;
+};
 
 // Travels through the workflow history between postPending, checkPostStatus
 // and finalizePost - keep it small JSON (media urns and the post content, never
@@ -40,6 +48,7 @@ type LinkedinPendingData = {
   isPdf: boolean;
   pdfTitle?: string;
   mediaIds: string[];
+  article?: LinkedinArticle;
   // Media whose processing status can be read via GET: videos for every token,
   // images/documents only for organization tokens.
   poll: { urn: string; endpoint: 'videos' | 'images' | 'documents' }[];
@@ -657,6 +666,71 @@ export class LinkedinProvider extends SocialAbstract implements SocialProvider {
     return { mediaUploads, poll, graceChecks };
   }
 
+  // LinkedIn does not scrape links posted through the API: the card's title,
+  // description and thumbnail must be sent in content.article.
+  private async buildArticle(
+    url: string,
+    accessToken: string,
+    personId: string,
+    type: 'company' | 'personal'
+  ): Promise<
+    | {
+        article: LinkedinArticle;
+        poll: { urn: string; endpoint: 'videos' | 'images' | 'documents' }[];
+        grace?: boolean;
+      }
+    | undefined
+  > {
+    let hostname = '';
+    try {
+      const parsed = new URL(url);
+      hostname = ['http:', 'https:'].includes(parsed.protocol)
+        ? parsed.hostname
+        : '';
+    } catch (err) {}
+    // posts saved before the url was validated: publish without the card
+    if (!hostname) {
+      return undefined;
+    }
+
+    const preview = await fetchLinkPreview(url);
+    const article: LinkedinArticle = {
+      source: url,
+      title: (preview?.title || hostname).slice(0, 399),
+      ...(preview?.description
+        ? { description: preview.description.slice(0, 4000) }
+        : {}),
+    };
+
+    if (!preview?.image) {
+      return { article, poll: [] };
+    }
+
+    try {
+      const uploaded = await this.uploadPicture(
+        preview.image,
+        accessToken,
+        personId,
+        await this.prepareMediaBuffer(preview.image),
+        type
+      );
+      if (!uploaded?.id) {
+        return { article, poll: [] };
+      }
+      return {
+        article: { ...article, thumbnail: uploaded.id },
+        poll: uploaded.poll ? [uploaded.poll] : [],
+        grace: uploaded.grace,
+      };
+    } catch (err) {
+      if (err instanceof RefreshToken) {
+        throw err;
+      }
+      // the card still shows the title and description without a thumbnail
+      return { article, poll: [] };
+    }
+  }
+
   private async prepareMediaBuffer(mediaUrl: string): Promise<Buffer> {
     const isGif = lookup(mediaUrl) === 'image/gif';
 
@@ -690,9 +764,14 @@ export class LinkedinProvider extends SocialAbstract implements SocialProvider {
     return await (keepFormat ? pipeline : pipeline.toFormat('jpeg')).toBuffer();
   }
 
-  private buildPostContent(isPdf: boolean, mediaIds: string[], pdfTitle?: string) {
+  private buildPostContent(
+    isPdf: boolean,
+    mediaIds: string[],
+    pdfTitle?: string,
+    article?: LinkedinArticle
+  ) {
     if (mediaIds.length === 0) {
-      return {};
+      return article ? { content: { article } } : {};
     }
 
     if (mediaIds.length === 1) {
@@ -721,7 +800,8 @@ export class LinkedinProvider extends SocialAbstract implements SocialProvider {
     message: string,
     mediaIds: string[],
     isPdf: boolean,
-    pdfTitle?: string
+    pdfTitle?: string,
+    article?: LinkedinArticle
   ) {
     const author =
       type === 'personal' ? `urn:li:person:${id}` : `urn:li:organization:${id}`;
@@ -735,7 +815,7 @@ export class LinkedinProvider extends SocialAbstract implements SocialProvider {
         targetEntities: [] as string[],
         thirdPartyDistributionChannels: [] as string[],
       },
-      ...this.buildPostContent(isPdf, mediaIds, pdfTitle),
+      ...this.buildPostContent(isPdf, mediaIds, pdfTitle, article),
       lifecycleState: 'PUBLISHED',
       isReshareDisabledByAuthor: false,
     };
@@ -748,7 +828,8 @@ export class LinkedinProvider extends SocialAbstract implements SocialProvider {
     mediaIds: string[],
     type: 'company' | 'personal',
     isPdf: boolean,
-    pdfTitle?: string
+    pdfTitle?: string,
+    article?: LinkedinArticle
   ): Promise<string> {
     const postPayload = this.createLinkedInPostPayload(
       authorId,
@@ -756,7 +837,8 @@ export class LinkedinProvider extends SocialAbstract implements SocialProvider {
       message,
       mediaIds,
       isPdf,
-      pdfTitle
+      pdfTitle,
+      article
     );
 
     const response = await this.fetch(`https://api.linkedin.com/rest/posts`, {
@@ -868,6 +950,17 @@ export class LinkedinProvider extends SocialAbstract implements SocialProvider {
       type
     );
 
+    const mediaIds = (mediaUploads[processedFirstPost.id] || []).filter(
+      Boolean
+    );
+    const article =
+      !mediaIds.length && firstPost.settings?.url
+        ? await this.buildArticle(firstPost.settings.url, accessToken, id, type)
+        : undefined;
+    if (article) {
+      poll.push(...article.poll);
+    }
+
     return [
       {
         id: processedFirstPost.id,
@@ -882,9 +975,10 @@ export class LinkedinProvider extends SocialAbstract implements SocialProvider {
           ...(isPdf
             ? { pdfTitle: firstPost.settings?.carousel_name || 'slides' }
             : {}),
-          mediaIds: (mediaUploads[processedFirstPost.id] || []).filter(Boolean),
+          mediaIds,
+          ...(article ? { article: article.article } : {}),
           poll,
-          graceChecks,
+          graceChecks: Math.max(graceChecks, article?.grace ? 1 : 0),
         } as LinkedinPendingData,
       },
     ];
@@ -1032,7 +1126,8 @@ export class LinkedinProvider extends SocialAbstract implements SocialProvider {
       (pendingData.mediaIds || []).filter(Boolean),
       pendingData.postType,
       pendingData.isPdf,
-      pendingData.pdfTitle
+      pendingData.pdfTitle,
+      pendingData.article
     );
 
     return {
