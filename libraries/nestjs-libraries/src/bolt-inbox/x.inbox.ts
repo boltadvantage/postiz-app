@@ -62,14 +62,16 @@ export class XInbox {
     });
   }
 
-  /** New mentions since `sinceId`; on the first run, only the last `firstRunDays` days. */
+  /** New mentions since `sinceId`; on the first run, only the last `firstRunDays` days. targetText comes back empty: fill it from what we hold. */
   async mentions(userId: string, opts: { sinceId?: string; max: number; firstRunDays?: number }) {
     const res = await this.client.v2.userMentionTimeline(userId, {
       max_results: Math.min(100, Math.max(5, opts.max)),
       ...(opts.sinceId
         ? { since_id: opts.sinceId }
         : { start_time: new Date(Date.now() - (opts.firstRunDays ?? 7) * 86400000).toISOString() }),
-      expansions: ['author_id', 'referenced_tweets.id'],
+      // not 'referenced_tweets.id': X would bill the post each mention answers on every
+      // check, and it's nearly always the client's own post, which we already have
+      expansions: ['author_id'],
       'tweet.fields': ['created_at', 'conversation_id', 'referenced_tweets', 'text', 'author_id', 'in_reply_to_user_id'],
       'user.fields': ['username', 'name', 'profile_image_url'],
     });

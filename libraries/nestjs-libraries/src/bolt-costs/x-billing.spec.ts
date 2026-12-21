@@ -22,7 +22,7 @@ jest.mock('@gitroom/nestjs-libraries/redis/redis.service', () => ({
   },
 }));
 
-import { budgetDay, chargeX, envBudget, hasLink, mergeBudget, priceX, saveXBudgetSettings, xBudgetLeft } from './x-billing';
+import { budgetDay, budgetMonth, chargeX, chargeXPublished, envBudget, hasLink, mergeBudget, priceX, saveXBudgetSettings, xBudgetLeft } from './x-billing';
 
 const prices = { post: 0.005, user: 0.01, dm: 0.01, owned: 0.001, write: 0.015, writeUrl: 0.2 };
 
@@ -120,5 +120,33 @@ describe('X billing', () => {
     // things sent come out of the inbox's share
     expect(await xBudgetLeft(prisma, 'x-inbox')).toBeCloseTo(2 - 0.011 - 0.015, 6);
     expect(await xBudgetLeft(prisma, 'x')).toBeCloseTo(1, 6);
+  });
+
+  it('has a monthly limit that starts off and stops reads once reached', async () => {
+    expect(envBudget()).toMatchObject({ monthlyCapOn: false, monthlyCapUsd: 95 });
+    expect(mergeBudget(envBudget(), { monthlyCapOn: 'yes', monthlyCapUsd: -4 })).toMatchObject({ monthlyCapOn: false, monthlyCapUsd: 95 });
+    expect(budgetMonth('UTC', new Date('2026-12-31T23:30:00Z'))).toBe('2026-12');
+    expect(budgetMonth('America/Chicago', new Date('2027-01-01T03:00:00Z'))).toBe('2026-12');
+
+    const { prisma } = fakePrisma();
+    await expect(saveXBudgetSettings(prisma, { monthlyCapOn: 'on' })).rejects.toThrow('on or off');
+    await saveXBudgetSettings(prisma, { dailyUsd: 3, inboxUsd: 1, monthlyCapUsd: 0.02 });
+    await chargeX(prisma, { id: 'mine', organizationId: 'o' }, 'write', 'x-write', { writes: 2 });
+    // off: only the daily budget counts
+    expect(await xBudgetLeft(prisma, 'x')).toBeCloseTo(2, 6);
+    await saveXBudgetSettings(prisma, { monthlyCapOn: true });
+    expect(await xBudgetLeft(prisma, 'x')).toBe(0);
+    expect(await xBudgetLeft(prisma, 'x-inbox')).toBe(0);
+  });
+
+  it('counts scheduled X posts, link posts at the link price, and nothing for other networks', async () => {
+    const { prisma, usage } = fakePrisma();
+    await saveXBudgetSettings(prisma, { dailyUsd: 3, inboxUsd: 1 });
+    expect(await chargeXPublished(prisma, { id: 'c', organizationId: 'o', providerIdentifier: 'linkedin' }, ['hi'])).toBe(0);
+    expect(await chargeXPublished(prisma, { id: 'c', organizationId: 'o', providerIdentifier: 'x' }, ['hi', 'see https://a.co/x'])).toBeCloseTo(0.215, 6);
+    expect(usage.get('x-write')!.reads).toBe(2);
+    process.env.STRIP_LINKS_FROM_X_POSTS = 'true';
+    expect(await chargeXPublished(prisma, { id: 'c', organizationId: 'o', providerIdentifier: 'x' }, ['see https://a.co/x'])).toBeCloseTo(0.015, 6);
+    delete process.env.STRIP_LINKS_FROM_X_POSTS;
   });
 });

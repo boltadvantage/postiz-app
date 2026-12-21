@@ -17,6 +17,9 @@ interface Budget {
   historyUsd: number;
   ownerIntegrationId: string | null;
   timeZone: string;
+  monthlyCapOn: boolean;
+  monthlyCapUsd: number;
+  spentThisMonth: number;
   effectiveOwnerId: string | null;
   prices: Prices;
   spentToday: { history: number; inbox: number; total: number };
@@ -77,6 +80,8 @@ const XBudgetComponent = () => {
   const [inbox, setInbox] = useState('');
   const [owner, setOwner] = useState('');
   const [zone, setZone] = useState('UTC');
+  const [capOn, setCapOn] = useState(false);
+  const [cap, setCap] = useState('');
   const [prices, setPrices] = useState<Record<keyof Prices, string>>({ post: '', user: '', dm: '', owned: '', write: '', writeUrl: '' });
   const [showPrices, setShowPrices] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -88,6 +93,8 @@ const XBudgetComponent = () => {
     setInbox(String(data.inboxUsd));
     setOwner(data.ownerIntegrationId || '');
     setZone(data.timeZone || 'UTC');
+    setCapOn(!!data.monthlyCapOn);
+    setCap(String(data.monthlyCapUsd));
     setPrices(Object.fromEntries(Object.entries(data.prices).map(([k, v]) => [k, String(v)])) as any);
   }, [data]);
 
@@ -101,6 +108,8 @@ const XBudgetComponent = () => {
         inboxUsd: Number(inbox),
         ownerIntegrationId: owner || null,
         timeZone: zone,
+        monthlyCapOn: capOn,
+        monthlyCapUsd: Number(cap),
         prices: Object.fromEntries(Object.entries(prices).map(([k, v]) => [k, Number(v)])),
       }),
     });
@@ -116,7 +125,7 @@ const XBudgetComponent = () => {
     }
     await mutate(await res.json(), { revalidate: false });
     toaster.show(t('x_budget_saved', 'X budget saved'), 'success');
-  }, [daily, inbox, owner, zone, prices]);
+  }, [daily, inbox, owner, zone, capOn, cap, prices]);
 
   if (!isAdmin || !data) return null;
 
@@ -180,6 +189,29 @@ const XBudgetComponent = () => {
           'x_budget_inbox_help',
           'The inbox covers checking mentions and messages and the replies you send. When its share runs out, X waits until tomorrow; Nostr keeps going.'
         )}
+      </div>
+
+      <div className="flex flex-col gap-[8px] text-[14px]">
+        <span>{t('x_budget_month_title', 'Monthly limit')}</span>
+        <div className="text-textItemBlur">
+          {t('x_budget_month_spent', 'This month so far: ${{spent}}', {
+            spent: data.spentThisMonth.toFixed(2),
+            interpolation: { escapeValue: false },
+          })}
+        </div>
+        <div className="flex flex-wrap items-center gap-[16px]">
+          <label className="flex items-center gap-[8px] cursor-pointer">
+            <input type="checkbox" checked={capOn} onChange={(e) => setCapOn(e.target.checked)} />
+            <span>{t('x_budget_month_on', 'Stop reading X for the rest of the month at')}</span>
+          </label>
+          <Money value={cap} onChange={setCap} step="1" />
+        </div>
+        <span className="text-[13px] text-textItemBlur">
+          {t(
+            'x_budget_month_help',
+            'When on and this month reaches the limit, the inbox, stats, followers and competitors stop reading X until the 1st. Scheduled posts and replies still go out. This is what the app counts; your X developer console has the real bill.'
+          )}
+        </span>
       </div>
 
       {data.xChannels.length > 0 && (

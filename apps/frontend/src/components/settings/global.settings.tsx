@@ -9,6 +9,7 @@ import EmailNotificationsComponent from '@gitroom/frontend/components/settings/e
 import ShortlinkPreferenceComponent from '@gitroom/frontend/components/settings/shortlink-preference.component';
 import DeleteAccountComponent from '@gitroom/frontend/components/settings/delete-account.component';
 import XBudgetComponent from '@gitroom/frontend/components/settings/x-budget.component';
+import XSchedulesComponent from '@gitroom/frontend/components/settings/x-schedules.component';
 import DesktopNotificationsComponent from '@gitroom/frontend/components/settings/desktop.notifications.component';
 
 const MetricComponent = dynamic(
@@ -26,6 +27,7 @@ export const GlobalSettings = () => {
       <AuthenticationComponent />
       <TwoFactorComponent />
       <XBudgetComponent />
+      <XSchedulesComponent />
       <DesktopNotificationsComponent />
       <MetricComponent />
       <EmailNotificationsComponent />

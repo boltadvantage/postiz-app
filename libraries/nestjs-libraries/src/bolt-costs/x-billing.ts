@@ -33,6 +33,9 @@ export type XBudgetSettings = {
   ownerIntegrationId: string | null;
   /** the budget resets at midnight here (IANA name, e.g. America/Chicago) */
   timeZone: string;
+  /** when on, X reads stop for the rest of the month once the month's X costs reach monthlyCapUsd (posting goes on) */
+  monthlyCapOn: boolean;
+  monthlyCapUsd: number;
   prices: XPrices;
 };
 
@@ -44,6 +47,8 @@ export const X_BILLED_PROVIDER = 'x-billed';
 const SETTINGS_KEY = 'x-budget';
 const CACHE_MS = 30_000;
 const MAX_DAILY_USD = 100;
+const MAX_MONTHLY_USD = 10000;
+const DEFAULT_MONTHLY_CAP = 95;
 
 const num = (v: unknown, fallback: number) => {
   if (v === undefined || v === null || v === '') return fallback;
@@ -79,6 +84,8 @@ export function envBudget(): XBudgetSettings {
     inboxUsd,
     ownerIntegrationId: null,
     timeZone: validZone(process.env.BOLT_X_TIMEZONE),
+    monthlyCapOn: false,
+    monthlyCapUsd: num(process.env.BOLT_X_MONTHLY_CAP_USD, DEFAULT_MONTHLY_CAP),
     prices: {
       post: num(process.env.BOLT_X_READ_USD, 0.005),
       user: num(process.env.BOLT_X_USER_USD, 0.01),
@@ -99,6 +106,8 @@ export function mergeBudget(base: XBudgetSettings, saved: any): XBudgetSettings 
     inboxUsd: Math.min(dailyUsd, num(saved?.inboxUsd, base.inboxUsd)),
     ownerIntegrationId: typeof saved?.ownerIntegrationId === 'string' && saved.ownerIntegrationId ? saved.ownerIntegrationId : base.ownerIntegrationId,
     timeZone: validZone(saved?.timeZone, base.timeZone),
+    monthlyCapOn: typeof saved?.monthlyCapOn === 'boolean' ? saved.monthlyCapOn : base.monthlyCapOn,
+    monthlyCapUsd: Math.min(MAX_MONTHLY_USD, num(saved?.monthlyCapUsd, base.monthlyCapUsd)),
     prices: {
       post: Math.min(1, num(p.post, base.prices.post)),
       user: Math.min(1, num(p.user, base.prices.user)),
@@ -133,6 +142,8 @@ export async function saveXBudgetSettings(prisma: PrismaService, input: any) {
   if (bad(input?.dailyUsd, MAX_DAILY_USD)) throw new Error(`The daily budget must be between $0 and $${MAX_DAILY_USD}`);
   const daily = num(input?.dailyUsd, current.dailyUsd);
   if (bad(input?.inboxUsd, daily)) throw new Error("The inbox's share can't be more than the daily budget");
+  if (bad(input?.monthlyCapUsd, MAX_MONTHLY_USD)) throw new Error(`The monthly limit must be between $0 and $${MAX_MONTHLY_USD}`);
+  if (input?.monthlyCapOn !== undefined && typeof input.monthlyCapOn !== 'boolean') throw new Error('The monthly limit is either on or off');
   if (input?.timeZone !== undefined && input.timeZone !== null && input.timeZone !== '' && validZone(input.timeZone, '') !== input.timeZone) {
     throw new Error('Pick a time zone from the list');
   }
@@ -173,9 +184,43 @@ export async function spentToday(prisma: PrismaService) {
   return { history: usd('x'), inbox: usd('x-inbox') + usd('x-write'), total: usd('x') + usd('x-inbox') + usd('x-write') };
 }
 
+/** The budget month (YYYY-MM) that `d` falls in, in `zone`. */
+export const budgetMonth = (zone: string, d = new Date()) => budgetDay(zone, d).slice(0, 7);
+
+/** Everything X has cost this month (reads and things sent), counted by the app. */
+export async function spentThisMonth(prisma: PrismaService) {
+  const { timeZone } = await xBudgetSettings(prisma);
+  const rows = await prisma.analyticsApiUsage.findMany({
+    where: { provider: { in: ['x', 'x-inbox', 'x-write'] }, date: { startsWith: budgetMonth(timeZone) } },
+    select: { usd: true },
+  });
+  return rows.reduce((sum, r) => sum + (r.usd || 0), 0);
+}
+
+/** True when the monthly limit is on and this month's X costs have reached it. */
+export const overMonthlyCap = (s: Pick<XBudgetSettings, 'monthlyCapOn' | 'monthlyCapUsd'>, month: number) =>
+  s.monthlyCapOn && month >= s.monthlyCapUsd;
+
 export async function xBudgetLeft(prisma: PrismaService, pool: Exclude<XPool, 'x-write'>) {
   const [s, spent] = await Promise.all([xBudgetSettings(prisma), spentToday(prisma)]);
+  if (s.monthlyCapOn && overMonthlyCap(s, await spentThisMonth(prisma))) return 0;
   return Math.max(0, poolLimit(s, pool) - (pool === 'x' ? spent.history : spent.inbox));
+}
+
+/** Count posts and thread replies the scheduler published on X (never throws: they're already out). */
+export async function chargeXPublished(
+  prisma: PrismaService,
+  integration: { id: string; organizationId: string; providerIdentifier?: string },
+  messages: string[]
+) {
+  if (integration.providerIdentifier && integration.providerIdentifier !== 'x') return 0;
+  // with STRIP_LINKS_FROM_X_POSTS the X channel takes links out before sending
+  const urlWrites = process.env.STRIP_LINKS_FROM_X_POSTS ? 0 : messages.filter((m) => hasLink(m)).length;
+  try {
+    return await chargeX(prisma, integration, 'write', 'x-write', { writes: messages.length - urlWrites, urlWrites });
+  } catch {
+    return 0;
+  }
 }
 
 /** What X returned or what was sent. `own` = the app owner's own data. */
@@ -247,4 +292,4 @@ export const hasLink = (text: string) => /https?:\/\/\S|\bwww\.\S|\b[a-z0-9-]+\.
 
 /** Worst-case cost of one more item, for sizing a request to what's left. */
 export const worstItem = (p: XPrices, what: 'mention' | 'dm' | 'post') =>
-  what === 'mention' ? p.post * 2 + p.user : what === 'dm' ? p.dm + p.user : p.post;
+  what === 'mention' ? p.post + p.user : what === 'dm' ? p.dm + p.user : p.post;

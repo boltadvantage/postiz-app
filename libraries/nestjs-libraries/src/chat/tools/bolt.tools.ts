@@ -543,7 +543,7 @@ export class BoltCostsTool implements AgentToolInterface {
 What each client cost in metered API use (X reads and posts) over a date range, for invoicing.
 Clients are Postiz customers/groups (a channel is put in one from its menu: "Move / add to group"); channels without one are listed under a client with an empty name.
 Per channel: items billed for history (saved stats, followers), inbox (mentions), dm (direct messages), and write (replies, reposts, quotes, likes, messages sent), with the USD cost at X's per-item prices (each item billed once per UTC day; the app owner's own data at the cheaper owned price).
-"xBudget" is today's install-wide X budget (dailyUsd, inboxUsd, historyUsd) and what has been spent today; an admin changes it in Settings.
+"xBudget" is the install-wide X budget (dailyUsd, inboxUsd, historyUsd), what has been spent today and this month, the optional monthly limit (when on, X reads stop for the rest of the month once it's reached; posting goes on), and "schedules": X post stats and new X followers are pulled only at these times (a default, and per-client overrides by customer id), so X numbers between pulls are as of the last pull. An admin changes these in Settings.
 Costs are estimates; the X developer console has the real bill. "trackingSince" is when per-channel tracking started - nothing before it is included.
 `,
       inputSchema: z.object({
