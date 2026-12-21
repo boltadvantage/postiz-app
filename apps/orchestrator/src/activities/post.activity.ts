@@ -1,4 +1,6 @@
 import { Injectable } from '@nestjs/common';
+import { PrismaService } from '@gitroom/nestjs-libraries/database/prisma/prisma.service';
+import { chargeXPublished } from '@gitroom/nestjs-libraries/bolt-costs/x-billing';
 import {
   Activity,
   ActivityMethod,
@@ -107,7 +109,8 @@ export class PostActivity {
     private _refreshIntegrationService: RefreshIntegrationService,
     private _webhookService: WebhooksService,
     private _temporalService: TemporalService,
-    private _subscriptionService: SubscriptionService
+    private _subscriptionService: SubscriptionService,
+    private _prisma: PrismaService
   ) {}
 
   @ActivityMethod()
@@ -272,12 +275,7 @@ export class PostActivity {
           posts
         );
 
-        return getIntegration.comment(
-          integration.internalId,
-          postId,
-          lastPostId,
-          integration.token,
-          await Promise.all(
+        const comments = await Promise.all(
             (newPosts || []).map(async (p) => ({
               id: p.id,
               message: stripHtmlValidation(
@@ -295,9 +293,18 @@ export class PostActivity {
                 getIntegration?.convertToJPEG || false
               ),
             }))
-          ),
+          );
+        const sent = await getIntegration.comment(
+          integration.internalId,
+          postId,
+          lastPostId,
+          integration.token,
+          comments,
           integration
         );
+        // Bolt: count what X bills for, beside the inbox's own replies
+        await chargeXPublished(this._prisma, integration, comments.map((c) => c.message));
+        return sent;
       })
     );
   }
@@ -523,6 +530,11 @@ export class PostActivity {
             mappedPosts,
             integration
           );
+
+    // Bolt: count what X bills for (a link post costs more). X's own path hands
+    // back "pending" while media finishes and sends at finalize, so it's counted here
+    // either way. Never throws.
+    await chargeXPublished(this._prisma, integration, mappedPosts.map((p) => p.message));
 
     // The post is already published at this point: the streak is best-effort,
     // failing the activity here would retry it and publish again.

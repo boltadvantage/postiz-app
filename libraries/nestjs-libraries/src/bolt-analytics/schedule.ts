@@ -1,5 +1,7 @@
 // Bolt Advantage: how often a post's numbers are refreshed. Nearly all engagement
 // lands in the first days, so check daily for 30 days, weekly to 90, then stop.
+// X is the exception: it bills every read, so X posts are pulled at set times
+// instead (Settings → When X is read; BoltAnalyticsService.xScheduledPull).
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 

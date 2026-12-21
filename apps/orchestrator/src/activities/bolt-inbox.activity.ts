@@ -6,6 +6,7 @@ import { DmService } from '@gitroom/nestjs-libraries/bolt-inbox/dm.service';
 import { FollowsService } from '@gitroom/nestjs-libraries/bolt-inbox/follows.service';
 import { CompetitorsService } from '@gitroom/nestjs-libraries/bolt-competitors/competitors.service';
 import { QueueService } from '@gitroom/nestjs-libraries/bolt-queue/queue.service';
+import { BoltAnalyticsService } from '@gitroom/nestjs-libraries/bolt-analytics/bolt-analytics.service';
 import { boltWorkerBeat } from '@gitroom/orchestrator/bolt.watchdog';
 
 @Injectable()
@@ -16,7 +17,8 @@ export class BoltInboxActivity {
     private _dms: DmService,
     private _follows: FollowsService,
     private _competitors: CompetitorsService,
-    private _queue: QueueService
+    private _queue: QueueService,
+    private _analytics: BoltAnalyticsService
   ) {}
 
   @ActivityMethod()
@@ -27,6 +29,8 @@ export class BoltInboxActivity {
     await this._follows.syncAll();
     // once a day each; cheap to ask every pass
     await this._competitors.syncDue().catch(() => undefined);
+    // X stats at each client's scheduled time; nothing happens until a time passes
+    await this._analytics.xScheduledPull().catch(() => undefined);
   }
 
   /** Sunday-morning refresh of queues set to keep their times updated. */

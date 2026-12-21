@@ -11,6 +11,7 @@ import { isLocked, withLock } from '@gitroom/nestjs-libraries/redis/bolt.lock';
 import { fromAnalyticsData, MetricMap, summarize } from '@gitroom/nestjs-libraries/bolt-analytics/metrics';
 import { BACKFILL_DAYS, STOP_AFTER_DAYS, byPriority, dayKey, isDue } from '@gitroom/nestjs-libraries/bolt-analytics/schedule';
 import { chargeX, xBudgetLeft, xBudgetSettings, XResources } from '@gitroom/nestjs-libraries/bolt-costs/x-billing';
+import { isPullDue, pullTimeFor, xSchedules } from '@gitroom/nestjs-libraries/bolt-costs/x-schedules';
 import { XAnalytics } from '@gitroom/nestjs-libraries/bolt-analytics/x.analytics';
 import { NostrAnalytics } from '@gitroom/nestjs-libraries/bolt-analytics/nostr.analytics';
 import {
@@ -29,6 +30,13 @@ const LOCK_KEY = 'bolt-analytics:lock';
 export const LAST_RUN_KEY = 'bolt-analytics:last-run';
 // Per run, per channel, for providers that make one API call per post.
 const PER_POST_CALL_LIMIT = 150;
+// X stats are pulled at each client's scheduled time (Settings), not on every pass.
+// Each pull re-reads every X post from the last 35 days, so a weekly pull reads a post about 5 times.
+export const X_STATS_WINDOW_DAYS = 35;
+const X_PULL_LOCK = 'bolt-analytics:x-pull';
+// a Sync pressed by hand skips X posts read within this many hours
+const X_MANUAL_MIN_HOURS = 20;
+export const xPullStateId = (integrationId: string) => `xstats:${integrationId}`;
 
 type Candidate = { id: string; externalId: string; publishedAt: Date; lastSyncedAt: Date | null };
 
@@ -58,7 +66,8 @@ export class BoltAnalyticsService {
       });
       for (const integration of integrations) {
         try {
-          await this.syncIntegration(integration);
+          // a Sync started from History (one workspace) also refreshes X; the 6-hour pass leaves X to its schedule
+          await this.syncIntegration(integration, !!organizationId);
         } catch (err: any) {
           this._logger.warn(`${integration.providerIdentifier} ${integration.id}: ${err?.message || err}`);
         }
@@ -73,7 +82,7 @@ export class BoltAnalyticsService {
     return isLocked(LOCK_KEY);
   }
 
-  async syncIntegration(integration: Integration) {
+  async syncIntegration(integration: Integration, manual = false) {
     const token = await this.ensureToken(integration);
     if (!token) {
       return;
@@ -82,8 +91,75 @@ export class BoltAnalyticsService {
     if (BACKFILL_PROVIDERS.includes(integration.providerIdentifier)) {
       await this.backfill(integration, token);
     }
-    await this.refreshDue(integration, token);
+    if (integration.providerIdentifier === 'x') {
+      if (manual) await this.pullX(integration, token, X_MANUAL_MIN_HOURS);
+    } else {
+      await this.refreshDue(integration, token);
+    }
     await this.channelDaily(integration, token);
+  }
+
+  /**
+   * X stats at each channel's scheduled time: its client's own time, else the
+   * default. Cheap to call often (every inbox pass); does nothing until a time passes.
+   * A channel seen for the first time waits for its next time.
+   */
+  async xScheduledPull(now = new Date()) {
+    return withLock(X_PULL_LOCK, async () => {
+      const channels = await this._prisma.integration.findMany({
+        where: { deletedAt: null, disabled: false, inBetweenSteps: false, refreshNeeded: false, type: 'social', providerIdentifier: 'x' },
+      });
+      if (!channels.length) return true;
+      const [schedules, { timeZone }] = await Promise.all([xSchedules(this._prisma), xBudgetSettings(this._prisma)]);
+      for (const integration of channels) {
+        const id = xPullStateId(integration.id);
+        const state = await this._prisma.inboxCursor.findUnique({ where: { integrationId: id } });
+        if (!state) {
+          await this._prisma.inboxCursor.create({ data: { integrationId: id, lastRunAt: now } });
+          continue;
+        }
+        if (!isPullDue(now, state.lastRunAt, pullTimeFor(schedules, 'stats', integration.customerId), timeZone)) continue;
+        try {
+          const token = await this.ensureToken(integration);
+          if (!token) continue;
+          await this.registerPostizPosts(integration);
+          // only marked done once every post was read; out of budget = try again on a later pass
+          if (await this.pullX(integration, token)) {
+            await this._prisma.inboxCursor.update({ where: { integrationId: id }, data: { lastRunAt: now, error: null } });
+          }
+        } catch (err: any) {
+          this._logger.warn(`x stats ${integration.id}: ${err?.message || err}`);
+          await this._prisma.inboxCursor.update({ where: { integrationId: id }, data: { error: String(err?.message || err).slice(0, 500) } }).catch(() => undefined);
+        }
+      }
+      return true;
+    });
+  }
+
+  /** Current numbers for the channel's X posts from the last 35 days. True when all were read. */
+  private async pullX(integration: Integration, token: string, minHoursSinceLast = 0) {
+    const now = new Date();
+    const posts: Candidate[] = await this._prisma.analyticsPost.findMany({
+      where: {
+        integrationId: integration.id,
+        publishedAt: { gte: dayjs(now).subtract(X_STATS_WINDOW_DAYS, 'day').toDate(), lte: now },
+        ...(minHoursSinceLast
+          ? { OR: [{ lastSyncedAt: null }, { lastSyncedAt: { lte: dayjs(now).subtract(minHoursSinceLast, 'hour').toDate() } }] }
+          : {}),
+      },
+      select: { id: true, externalId: true, publishedAt: true, lastSyncedAt: true },
+    });
+    if (!posts.length) return true;
+    const batch = byPriority(posts).slice(0, await this.xPostsLeft());
+    if (batch.length) {
+      const metrics = await new XAnalytics(token).lookup(batch.map((b) => b.externalId));
+      // a lookup by post id isn't an "owned" endpoint, so it's billed at the full post price
+      await this.chargeX(integration, { posts: Object.keys(metrics).map((id) => ({ id })) });
+      for (const b of batch) {
+        if (metrics[b.externalId]) await this.save(b.id, metrics[b.externalId]);
+      }
+    }
+    return batch.length === posts.length;
   }
 
   private async ensureToken(integration: Integration) {
@@ -215,21 +291,6 @@ export class BoltAnalyticsService {
     }
 
     switch (integration.providerIdentifier) {
-      case 'x': {
-        const batch = due.slice(0, await this.xPostsLeft());
-        if (batch.length === 0) {
-          return;
-        }
-        const metrics = await new XAnalytics(token).lookup(batch.map((b) => b.externalId));
-        // a lookup by post id isn't an "owned" endpoint, so it's billed at the full post price
-        await this.chargeX(integration, { posts: Object.keys(metrics).map((id) => ({ id })) });
-        for (const b of batch) {
-          if (metrics[b.externalId]) {
-            await this.save(b.id, metrics[b.externalId]);
-          }
-        }
-        return;
-      }
       case 'nostr': {
         const nostr = new NostrAnalytics();
         const relays = await nostr.relaysFor(integration.internalId);

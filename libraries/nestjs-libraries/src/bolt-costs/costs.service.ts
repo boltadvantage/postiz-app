@@ -5,7 +5,8 @@ import dayjs from 'dayjs';
 import { csvCell } from '@gitroom/nestjs-libraries/bolt-analytics/csv';
 import { PrismaService } from '@gitroom/nestjs-libraries/database/prisma/prisma.service';
 import { rowCost, USAGE_KINDS, UsageKind } from '@gitroom/nestjs-libraries/bolt-costs/usage';
-import { poolLimit, spentToday, xBudgetSettings } from '@gitroom/nestjs-libraries/bolt-costs/x-billing';
+import { poolLimit, spentThisMonth, spentToday, xBudgetSettings } from '@gitroom/nestjs-libraries/bolt-costs/x-billing';
+import { xSchedules } from '@gitroom/nestjs-libraries/bolt-costs/x-schedules';
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_DAYS = 400;
@@ -84,7 +85,12 @@ export class CostsService {
       // named clients first by cost, channels without a client last
       .sort((a, b) => Number(!a.id) - Number(!b.id) || b.cost - a.cost || a.name.localeCompare(b.name));
 
-    const [budget, today] = await Promise.all([xBudgetSettings(this._prisma), spentToday(this._prisma)]);
+    const [budget, today, month, schedules] = await Promise.all([
+      xBudgetSettings(this._prisma),
+      spentToday(this._prisma),
+      spentThisMonth(this._prisma),
+      xSchedules(this._prisma),
+    ]);
     return {
       from,
       to,
@@ -95,6 +101,11 @@ export class CostsService {
         inboxUsd: poolLimit(budget, 'x-inbox'),
         historyUsd: poolLimit(budget, 'x'),
         spentToday: { inbox: money(today.inbox), history: money(today.history), total: money(today.total) },
+        spentThisMonth: money(month),
+        monthlyCap: { on: budget.monthlyCapOn, usd: budget.monthlyCapUsd },
+        timeZone: budget.timeZone,
+        // when X stats and new followers are pulled (days 0 = Sunday, minute after midnight); per-client overrides by customer id
+        schedules: { stats: schedules.stats.default, follows: schedules.follows.default, statsByClient: schedules.stats.clients, followsByClient: schedules.follows.clients },
       },
       trackingSince: first?.date || null,
       clients: list,

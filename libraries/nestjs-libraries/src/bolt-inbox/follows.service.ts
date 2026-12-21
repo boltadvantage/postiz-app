@@ -10,6 +10,7 @@ import { InboxService, X_MIN_CHECK_USD } from '@gitroom/nestjs-libraries/bolt-in
 import { NostrInbox } from '@gitroom/nestjs-libraries/bolt-inbox/nostr.inbox';
 import { XInbox } from '@gitroom/nestjs-libraries/bolt-inbox/x.inbox';
 import { xBudgetSettings } from '@gitroom/nestjs-libraries/bolt-costs/x-billing';
+import { isPullDue, pullTimeFor, xSchedules } from '@gitroom/nestjs-libraries/bolt-costs/x-schedules';
 import { nostrFollowers } from '@gitroom/nestjs-libraries/bolt-analytics/followers';
 import {
   followSettings,
@@ -24,8 +25,9 @@ import {
 
 const LOCK_KEY = 'bolt-follows:lock';
 const PAGE = 50;
-// X: one cheap follower-count read per check; the list is only read when it grows
-const X_MIN_INTERVAL_MIN = 60;
+// X: checked at each client's scheduled time (Settings → X costs). One cheap
+// follower-count read per check; the list is only read when it grows, plus a few
+// extra to cover people who followed and someone else who unfollowed.
 const X_EXTRA = 5;
 // Nostr: looking up new followers' follower counts goes through Primal, one call each
 const NOSTR_LOOKUPS_PER_RUN = 50;
@@ -110,7 +112,10 @@ export class FollowsService {
   private async syncX(integration: Integration, force: boolean) {
     const id = followCursorId(integration.id);
     const state = await this._inbox.cursor(id);
-    if (!force && state?.lastRunAt && dayjs().diff(state.lastRunAt, 'minute') < X_MIN_INTERVAL_MIN) return;
+    if (!force && state?.lastRunAt) {
+      const [schedules, { timeZone }] = await Promise.all([xSchedules(this._prisma), xBudgetSettings(this._prisma)]);
+      if (!isPullDue(new Date(), state.lastRunAt, pullTimeFor(schedules, 'follows', integration.customerId), timeZone)) return;
+    }
     const budget = await this._inbox.xBudgetLeft();
     if (budget < X_MIN_CHECK_USD) return;
     const x = new XInbox(await this._inbox.token(integration));

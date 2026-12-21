@@ -19,6 +19,7 @@ import { switchChecker } from '@gitroom/nestjs-libraries/bolt-inbox/switches';
 import { alertMatcher, alertWords } from '@gitroom/nestjs-libraries/bolt-inbox/alert-words';
 import { personChange } from '@gitroom/nestjs-libraries/bolt-inbox/people';
 import { UsageKind } from '@gitroom/nestjs-libraries/bolt-costs/usage';
+import { stripHtmlValidation } from '@gitroom/helpers/utils/strip.html.validation';
 import { chargeX, hasLink, worstItem, xBudgetLeft, xBudgetSettings, XPool, XResources } from '@gitroom/nestjs-libraries/bolt-costs/x-billing';
 
 /** Channels with direct messages, and channels with mentions/comments. */
@@ -284,6 +285,23 @@ export class InboxService {
     return r.accessToken;
   }
 
+  /**
+   * The text of X posts a mention answers, from what we already hold (the
+   * client's posts and earlier inbox items), so X isn't billed for them again.
+   */
+  private async knownXTexts(integrationId: string, ids: string[]) {
+    const out = new Map<string, string>();
+    if (!ids.length) return out;
+    const [saved, inbox, published] = await Promise.all([
+      this._prisma.analyticsPost.findMany({ where: { integrationId, externalId: { in: ids } }, select: { externalId: true, content: true } }),
+      this._prisma.inboxItem.findMany({ where: { integrationId, externalId: { in: ids } }, select: { externalId: true, content: true } }),
+      this._prisma.post.findMany({ where: { integrationId, releaseId: { in: ids }, deletedAt: null }, select: { releaseId: true, content: true } }),
+    ]);
+    for (const p of published) if (p.releaseId && p.content) out.set(p.releaseId, stripHtmlValidation('normal', p.content, true));
+    for (const r of [...inbox, ...saved]) if (r.content) out.set(r.externalId, r.content);
+    return out;
+  }
+
   private async syncX(integration: Integration, force: boolean) {
     const state = await this.cursor(integration.id);
     if (!force && state?.lastRunAt && dayjs().diff(state.lastRunAt, 'minute') < X_MIN_INTERVAL_MIN) return;
@@ -297,6 +315,8 @@ export class InboxService {
       firstRunDays: X_FIRST_RUN_DAYS,
     });
     await this.charge(integration, 'inbox', 'x-inbox', page.resources);
+    const known = await this.knownXTexts(integration.id, page.items.map((i) => i.targetId).filter((t): t is string => !!t));
+    for (const m of page.items) if (m.targetId && !m.targetText) m.targetText = known.get(m.targetId) || null;
     const muted = await this.mutedAuthors(integration.organizationId, 'x');
     const alert = await this.alerts(integration);
     for (const m of page.items.filter((i) => !muted.has(i.author.id) || alert(i.text).length)) {
