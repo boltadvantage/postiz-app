@@ -4,6 +4,8 @@
 // disguises: any letter after the first may be a symbol (f**k, f*ck), symbols
 // may sit between letters (f.u.c.k), and longer forms count (fucking).
 // A word in quotes ("ass") matches only on its own, not inside assist.
+// Ordinary words that merely start with one (assault, hello, cocktail) are
+// left alone; see ORDINARY.
 import type { PrismaService } from '@gitroom/nestjs-libraries/database/prisma/prisma.service';
 
 const key = (organizationId: string) => `inbox-alert-words:${organizationId}`;
@@ -64,12 +66,34 @@ const pattern = (entry: string) => {
   return `(?<![a-z0-9])${first}${rest.map((c) => `${BETWEEN}(?:${c}|${STAND_IN})`).join('')}${whole ? '(?![a-z0-9])' : ''}`;
 };
 
+/**
+ * Everyday words that begin like an alert word but have nothing to do with it.
+ * Only spelled plainly: a$$ault still counts.
+ */
+const ORDINARY: Record<string, RegExp> = {
+  ass: /^ass(a(d|il|m|nge|ssin|ult|y)|e(mbl|nt|rt|ss|t)|i(duous|gn|mil|st)|o(ciat|rt)|u(ag|m|r))/,
+  hell: /^hell(o|en)/,
+  cock: /^cock(atoo|erel|ney|pit|roach|tail)/,
+  tit: /^tit(an|h|l|ra|ul)/,
+  cum: /^cum(berland|bersome|in$|mings|mins|ul)/,
+  dick: /^dick(ens|inson|son)/,
+  anal: /^anal(ges|og|y[stz])/,
+  butt: /^butt(e|on|ress)/,
+  spic: /^spic(e|y)/,
+  retard: /^retardant/,
+  nig: /^nig(er(ia|$)|h)/,
+  dumb: /^dumb(bell|found)/,
+};
+const isOrdinary = (entry: string, word: string) => !!ORDINARY[entry]?.test(word.toLowerCase());
+// a match runs on to the end of its word
+const wholeWord = (entry: string) => new RegExp(`${pattern(entry)}[a-z0-9*#@$%!]*`, 'gi');
+
 /** text → the alert words it contains (empty when none, or no words are set). */
 export function alertMatcher(words: string[]) {
-  const tests = words.map((w) => ({ w, re: new RegExp(pattern(w), 'i') }));
+  const tests = words.map((w) => ({ w, re: wholeWord(w) }));
   return (text: string | null | undefined): string[] => {
     if (!text || !tests.length) return [];
-    return tests.filter((t) => t.re.test(text)).map((t) => t.w);
+    return tests.filter((t) => [...text.matchAll(t.re)].some((m) => !isOrdinary(t.w, m[0]))).map((t) => t.w);
   };
 }
 
@@ -82,8 +106,10 @@ export function alertRanges(entries: string[], text: string): Array<[number, num
   const found: Array<[number, number]> = [];
   for (const entry of entries) {
     if (!/^"?[a-z0-9]{2,30}"?$/.test(entry)) continue;
-    const re = new RegExp(`${pattern(entry)}[a-z0-9*#@$%!]*`, 'gi');
-    for (const m of text.matchAll(re)) found.push([m.index!, m.index! + m[0].length]);
+    const hits = [...text.matchAll(wholeWord(entry))];
+    const real = hits.filter((m) => !isOrdinary(entry, m[0]));
+    // comments flagged before ordinary words were left alone still show why
+    for (const m of real.length ? real : hits) found.push([m.index!, m.index! + m[0].length]);
   }
   found.sort((a, b) => a[0] - b[0]);
   const out: Array<[number, number]> = [];

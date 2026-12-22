@@ -46,6 +46,8 @@ export type InboxFilters = {
   hideUnnamed?: boolean;
   /** only items aimed at the client, leaving out replies to other commenters (flagged ones always show) */
   toUsOnly?: boolean;
+  /** only comments flagged for an alert word */
+  flaggedOnly?: boolean;
   q?: string;
   page?: number;
   /** only items that reached the inbox by this time (so "all matching" doesn't sweep up newer ones) */
@@ -69,6 +71,17 @@ export const INBOX_ACTIONS = ['reply', 'repost', 'quote', 'like'] as const;
 export type InboxAction = (typeof INBOX_ACTIONS)[number];
 /** Moderating a comment on our own post (Facebook and Instagram). */
 export const MODERATE_ACTIONS = ['hide', 'delete', 'ban'] as const;
+/** "unflag" takes off the alert-word flag; it stays off, as only new comments are checked. */
+export const MARK_ACTIONS = ['read', 'unread', 'archive', 'unarchive', 'unflag'] as const;
+export type MarkAction = (typeof MARK_ACTIONS)[number];
+export const markData = (action: MarkAction, now = new Date()) =>
+  ({
+    read: { readAt: now },
+    unread: { readAt: null },
+    archive: { archivedAt: now, readAt: now },
+    unarchive: { archivedAt: null },
+    unflag: { alertWords: null },
+  }[action]);
 const FB_AUTHOR_KEY = (commentId: string) => `bolt:fb-author:${commentId}`;
 const FB_WEBHOOK_STATUS = 'fb-webhook-status';
 export type ModerateAction = (typeof MODERATE_ACTIONS)[number];
@@ -475,6 +488,7 @@ export class InboxService {
       // not yet known counts as to us; alert-word comments always show so they can be removed
       and.push({ OR: [{ toUs: true }, { toUs: null }, { alertWords: { not: null } }] });
     }
+    if (f.flaggedOnly) and.push({ alertWords: { not: null } });
     if (tagged) {
       and.push(tagged.length ? { OR: tagged.map((p) => ({ platform: p.platform, authorId: p.authorId })) } : { id: '__none__' });
     }
@@ -521,7 +535,9 @@ export class InboxService {
       _count: { _all: true },
     });
     const byChannel = Object.fromEntries(rows.map((r) => [r.integrationId, r._count._all]));
-    return { unread: rows.reduce((s, r) => s + r._count._all, 0), byChannel, problems: await this.problems(organizationId) };
+    // flagged comments always show, a muted person's too
+    const flagged = await this._prisma.inboxItem.count({ where: { organizationId, archivedAt: null, alertWords: { not: null } } });
+    return { unread: rows.reduce((s, r) => s + r._count._all, 0), byChannel, flagged, problems: await this.problems(organizationId) };
   }
 
   /** Last fetch problem per Facebook channel (e.g. a permission Meta took away). */
@@ -586,9 +602,8 @@ export class InboxService {
     return { updated: people.length };
   }
 
-  async mark(organizationId: string, ids: string[], action: 'read' | 'unread' | 'archive' | 'unarchive') {
-    const data =
-      action === 'read' ? { readAt: new Date() } : action === 'unread' ? { readAt: null } : action === 'archive' ? { archivedAt: new Date(), readAt: new Date() } : { archivedAt: null };
+  async mark(organizationId: string, ids: string[], action: MarkAction) {
+    const data = markData(action);
     const r = await this._prisma.inboxItem.updateMany({ where: { organizationId, id: { in: ids.slice(0, 500) } }, data });
     return { updated: r.count };
   }
@@ -598,17 +613,14 @@ export class InboxService {
    * at once (not only the 50 on screen). Inbox only; nothing changes on the
    * social network.
    */
-  async markMatching(organizationId: string, f: InboxFilters, action: 'read' | 'unread' | 'archive' | 'unarchive' | 'delete') {
+  async markMatching(organizationId: string, f: InboxFilters, action: MarkAction | 'delete') {
     const people = await this._prisma.inboxPerson.findMany({ where: { organizationId } });
     const where = this.whereFor(organizationId, { ...f, page: undefined }, people);
     if (action === 'delete') {
       const r = await this._prisma.inboxItem.deleteMany({ where });
       return { deleted: r.count };
     }
-    const now = new Date();
-    const data: Record<string, Date | null> =
-      action === 'read' ? { readAt: now } : action === 'unread' ? { readAt: null } : action === 'archive' ? { archivedAt: now, readAt: now } : { archivedAt: null };
-    const r = await this._prisma.inboxItem.updateMany({ where, data });
+    const r = await this._prisma.inboxItem.updateMany({ where, data: markData(action) });
     return { updated: r.count };
   }
 

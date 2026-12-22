@@ -3,7 +3,7 @@ import { Body, Controller, Get, HttpException, Param, Post, Put, Query } from '@
 import { ApiTags } from '@nestjs/swagger';
 import { Organization } from '@prisma/client';
 import { GetOrgFromRequest } from '@gitroom/nestjs-libraries/user/org.from.request';
-import { INBOX_ACTIONS, InboxFilters, InboxService, MENTION_PROVIDERS, MODERATE_ACTIONS } from '@gitroom/nestjs-libraries/bolt-inbox/inbox.service';
+import { INBOX_ACTIONS, InboxFilters, InboxService, MARK_ACTIONS, MENTION_PROVIDERS, MODERATE_ACTIONS } from '@gitroom/nestjs-libraries/bolt-inbox/inbox.service';
 import { DmService } from '@gitroom/nestjs-libraries/bolt-inbox/dm.service';
 import { inboxSwitches, setInboxSwitch } from '@gitroom/nestjs-libraries/bolt-inbox/switches';
 import { FollowsService } from '@gitroom/nestjs-libraries/bolt-inbox/follows.service';
@@ -22,6 +22,7 @@ const filtersFrom = (q: Record<string, any>): InboxFilters => {
   return {
     hideUnnamed: String(q.hideUnnamed) === 'true',
     toUsOnly: String(q.toUsOnly) === 'true',
+    flaggedOnly: String(q.flaggedOnly) === 'true',
     integrationIds: list(q.channels ? String(q.channels) : undefined),
     kinds: list(q.kinds ? String(q.kinds) : undefined)?.filter((k) => ['mention', 'reply', 'quote'].includes(k)) as any,
     status: (['unread', 'open', 'archived', 'all'].includes(String(q.status || '')) ? q.status : 'open') as any,
@@ -87,7 +88,7 @@ export class InboxController {
   @Post('/mark-matching')
   markMatching(@GetOrgFromRequest() org: Organization, @Body() body: Record<string, string> & { action?: string }) {
     const action = body?.action;
-    if (!['read', 'unread', 'archive', 'unarchive', 'delete'].includes(action || '')) throw new HttpException('Bad request', 400);
+    if (![...MARK_ACTIONS, 'delete'].includes(action || '')) throw new HttpException('Bad request', 400);
     return this._inbox.markMatching(org.id, filtersFrom(body || {}), action as any);
   }
 
@@ -277,7 +278,7 @@ export class InboxController {
   @Post('/mark')
   mark(@GetOrgFromRequest() org: Organization, @Body() body: { ids?: string[]; action?: string }) {
     const action = body?.action;
-    if (!['read', 'unread', 'archive', 'unarchive'].includes(action || '') || !Array.isArray(body?.ids)) {
+    if (!(MARK_ACTIONS as readonly string[]).includes(action || '') || !Array.isArray(body?.ids)) {
       throw new HttpException('Bad request', 400);
     }
     return this._inbox.mark(org.id, body.ids.map(String), action as any);

@@ -181,8 +181,12 @@ const Row: FC<{ item: Item; channel?: Channel; allTags: string[]; refresh: () =>
     toaster.show(action === 'hide' ? t('comment_hidden', 'Comment hidden') : action === 'ban' ? t('person_banned', 'Banned from the Page') : t('comment_deleted', 'Comment deleted'), 'success');
     refresh();
   };
-  const mark = async (action: 'read' | 'unread' | 'archive' | 'unarchive') => {
-    await fetch('/inbox/mark', { method: 'POST', body: JSON.stringify({ ids: [item.id], action }) });
+  const mark = async (action: 'read' | 'unread' | 'archive' | 'unarchive' | 'unflag') => {
+    const res = await fetch('/inbox/mark', { method: 'POST', body: JSON.stringify({ ids: [item.id], action }) });
+    if (action === 'unflag') {
+      if (!res.ok) return toaster.show(t('could_not_save', 'Could not save'), 'warning');
+      toaster.show(t('flag_removed', 'Flag removed'), 'success');
+    }
     refresh();
   };
 
@@ -212,6 +216,15 @@ const Row: FC<{ item: Item; channel?: Channel; allTags: string[]; refresh: () =>
             {!!item.alertWords && (
               <span className="rounded-full bg-red-600 text-white px-[8px] h-[20px] text-[11px] flex items-center" title={item.alertWords}>
                 ⚠ {item.alertWords.split(',').join(', ')}
+                <button
+                  type="button"
+                  onClick={() => mark('unflag')}
+                  title={t('remove_flag_hint', 'Not a problem: take the flag off. The comment stays.')}
+                  aria-label={t('remove_flag', 'Remove flag')}
+                  className="ms-[6px] -me-[4px] w-[16px] h-[16px] rounded-full hover:bg-white/25 leading-none"
+                >
+                  ✕
+                </button>
               </span>
             )}
             <span className="ms-auto flex items-center gap-[6px] text-[12px] text-textItemBlur whitespace-nowrap">
@@ -362,6 +375,7 @@ export const Inbox = () => {
       // not remembered, still applied
     }
   };
+  const [flaggedOnly, setFlaggedOnly] = useState(false);
   const [q, setQ] = useState('');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
@@ -380,10 +394,11 @@ export const Inbox = () => {
     ...(showMuted ? { showMuted: 'true' } : {}),
     ...(hideUnnamed ? { hideUnnamed: 'true' } : {}),
     ...(toUsOnly ? { toUsOnly: 'true' } : {}),
+    ...(flaggedOnly ? { flaggedOnly: 'true' } : {}),
     ...(search ? { q: search } : {}),
   }).toString();
   const { data, mutate, isLoading } = useSWR<{ total: number; pages: number; items: Item[] }>(view === 'mentions' ? `/inbox?${query}` : null, get, { refreshInterval: 60000 });
-  const { data: counts, mutate: mutateCounts } = useSWR<{ unread: number; byChannel: Record<string, number>; messages: number; follows?: number; xPaused?: boolean; xBudgetZone?: string; problems?: Record<string, string> }>('/inbox/counts', get, { refreshInterval: 60000 });
+  const { data: counts, mutate: mutateCounts } = useSWR<{ unread: number; flagged?: number; byChannel: Record<string, number>; messages: number; follows?: number; xPaused?: boolean; xBudgetZone?: string; problems?: Record<string, string> }>('/inbox/counts', get, { refreshInterval: 60000 });
   const { data: tags, mutate: mutateTags } = useSWR<Array<{ tag: string; people: number }>>('/inbox/tags', get);
   const { data: muted, mutate: mutateMuted } = useSWR<Person[]>('/inbox/people?muted=true', get);
   const { data: switches, mutate: mutateSwitches } = useSWR<{ mentions: string[]; messages: string[] }>('/inbox/switches', get);
@@ -469,7 +484,7 @@ export const Inbox = () => {
     await fetch('/inbox/mark', { method: 'POST', body: JSON.stringify({ ids, action: 'read' }) });
     refresh();
   };
-  const bulk = async (action: 'read' | 'archive' | 'unarchive' | 'delete') => {
+  const bulk = async (action: 'read' | 'archive' | 'unarchive' | 'unflag' | 'delete') => {
     if (!selected.length && !allMatching) return;
     setBulkBusy(true);
     const res = allMatching
@@ -484,7 +499,7 @@ export const Inbox = () => {
       const r = await res.json().catch(() => ({}));
       toaster.show(t('bulk_done', 'Done: {{n}} items', { n: r?.updated ?? r?.deleted ?? 0 }), 'success');
     }
-    if (action === 'delete' || action === 'archive' || action === 'unarchive') (setSelected([]), setAllMatching(null), setPage(0));
+    if (action !== 'read') (setSelected([]), setAllMatching(null), setPage(0));
     refresh();
   };
   const unmute = async (p: Person) => {
@@ -595,6 +610,15 @@ export const Inbox = () => {
               {t(`inbox_kind_${k.value}`, k.label)}
             </button>
           ))}
+          <button
+            type="button"
+            onClick={() => (setFlaggedOnly(!flaggedOnly), setPage(0))}
+            className={pill(flaggedOnly)}
+            title={t('flagged_only_hint', 'Only comments with one of your alert words')}
+          >
+            {t('flagged_only', '⚠ Flagged')}
+            {!!counts?.flagged && <span className="ms-auto text-[11px]">{counts.flagged}</span>}
+          </button>
         </div>
         <div className={side}>
           <div className="text-[11px] uppercase text-textItemBlur tracking-wide">{t('tags', 'Tags')}</div>
@@ -703,7 +727,7 @@ export const Inbox = () => {
           <LoadingComponent />
         ) : !data?.items.length ? (
           <div className="text-[14px] text-textItemBlur py-[24px] text-center">
-            {search || tag || kinds.length || activeChannels.length || hideUnnamed || toUsOnly ? t('inbox_nothing_matches', 'Nothing matches these filters.') : t('inbox_empty', 'Nothing here yet. New mentions show up within about 10 minutes.')}
+            {search || tag || kinds.length || activeChannels.length || hideUnnamed || toUsOnly || flaggedOnly ? t('inbox_nothing_matches', 'Nothing matches these filters.') : t('inbox_empty', 'Nothing here yet. New mentions show up within about 10 minutes.')}
           </div>
         ) : (
           <>
@@ -714,6 +738,7 @@ export const Inbox = () => {
               busy={bulkBusy}
               onAll={(on) => (setSelected(on ? data.items.map((i) => i.id) : []), !on && setAllMatching(null))}
               onAction={bulk}
+              onUnflag={(allMatching && flaggedOnly) || data.items.some((i) => i.alertWords && selected.includes(i.id)) ? () => bulk('unflag') : undefined}
               total={data.total}
               allMatching={!!allMatching}
               onAllMatching={(on) => {

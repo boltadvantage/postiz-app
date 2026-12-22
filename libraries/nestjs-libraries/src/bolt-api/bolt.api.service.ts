@@ -3,7 +3,7 @@
 // AI agents use and the API-key public API — so both always match. Also client costs.
 import { Injectable } from '@nestjs/common';
 import { NotesService } from '@gitroom/nestjs-libraries/bolt-notes/notes.service';
-import { INBOX_ACTIONS, InboxService, MODERATE_ACTIONS } from '@gitroom/nestjs-libraries/bolt-inbox/inbox.service';
+import { INBOX_ACTIONS, InboxService, MARK_ACTIONS, MODERATE_ACTIONS } from '@gitroom/nestjs-libraries/bolt-inbox/inbox.service';
 import { DmService } from '@gitroom/nestjs-libraries/bolt-inbox/dm.service';
 import { FollowsService } from '@gitroom/nestjs-libraries/bolt-inbox/follows.service';
 import { CompetitorsService } from '@gitroom/nestjs-libraries/bolt-competitors/competitors.service';
@@ -97,9 +97,10 @@ export class BoltApiService {
 
   // ---------- inbox (mentions, replies, quotes) ----------
 
-  async inbox(orgId: string, f: { status?: string; channels?: string[]; kinds?: string[]; tag?: string; q?: string; page?: number; showMuted?: boolean; toUsOnly?: boolean; hideUnnamed?: boolean }) {
+  async inbox(orgId: string, f: { status?: string; channels?: string[]; kinds?: string[]; tag?: string; q?: string; page?: number; showMuted?: boolean; toUsOnly?: boolean; hideUnnamed?: boolean; flaggedOnly?: boolean }) {
     const r = await this._inbox.list(orgId, {
       toUsOnly: !!f.toUsOnly,
+      flaggedOnly: !!f.flaggedOnly,
       hideUnnamed: !!f.hideUnnamed,
       status: status(f.status),
       integrationIds: f.channels?.length ? f.channels : undefined,
@@ -153,10 +154,10 @@ export class BoltApiService {
   /** Mark, archive or delete everything the inbox filters match, every page at once. */
   markInboxMatching(
     orgId: string,
-    f: { status?: string; channels?: string[]; kinds?: string[]; tag?: string; q?: string; showMuted?: boolean; hideUnnamed?: boolean; toUsOnly?: boolean },
+    f: { status?: string; channels?: string[]; kinds?: string[]; tag?: string; q?: string; showMuted?: boolean; hideUnnamed?: boolean; toUsOnly?: boolean; flaggedOnly?: boolean },
     action: string
   ) {
-    if (!['read', 'unread', 'archive', 'unarchive', 'delete'].includes(action)) throw new Error('action must be read, unread, archive, unarchive or delete');
+    if (![...MARK_ACTIONS, 'delete'].includes(action)) throw new Error('action must be read, unread, archive, unarchive, unflag or delete');
     return this._inbox.markMatching(
       orgId,
       {
@@ -168,6 +169,7 @@ export class BoltApiService {
         showMuted: !!f.showMuted,
         hideUnnamed: !!f.hideUnnamed,
         toUsOnly: !!f.toUsOnly,
+        flaggedOnly: !!f.flaggedOnly,
         upTo: new Date(),
       },
       action as any
@@ -175,7 +177,7 @@ export class BoltApiService {
   }
 
   markInbox(orgId: string, ids: string[], action: string) {
-    if (!['read', 'unread', 'archive', 'unarchive'].includes(action)) throw new Error('action must be read, unread, archive or unarchive');
+    if (!(MARK_ACTIONS as readonly string[]).includes(action)) throw new Error('action must be read, unread, archive, unarchive or unflag');
     return this._inbox.mark(orgId, ids.map(String), action as any);
   }
 
