@@ -127,11 +127,16 @@ const Composer: FC<{ mode: 'reply' | 'quote'; limit?: number; busy: boolean; onS
   );
 };
 
-const Row: FC<{ item: Item; channel?: Channel; allTags: string[]; refresh: () => void; selected: boolean; onSelect: (on: boolean) => void }> = ({
+type MarkAction = 'read' | 'unread' | 'archive' | 'unarchive' | 'unflag';
+/** What just happened to which comments, so the list can show it before the server is asked again. */
+type Done = { action: MarkAction | 'delete' | 'hide' | 'ban'; ids: string[]; authorId?: string };
+
+const Row: FC<{ item: Item; channel?: Channel; allTags: string[]; refresh: () => void; onDone: (done: Done) => void; selected: boolean; onSelect: (on: boolean) => void }> = ({
   item,
   channel,
   allTags,
   refresh,
+  onDone,
   selected,
   onSelect,
 }) => {
@@ -179,15 +184,13 @@ const Row: FC<{ item: Item; channel?: Channel; allTags: string[]; refresh: () =>
       return toaster.show(body?.message || t('could_not_do_that', 'Could not do that'), 'warning');
     }
     toaster.show(action === 'hide' ? t('comment_hidden', 'Comment hidden') : action === 'ban' ? t('person_banned', 'Banned from the Page') : t('comment_deleted', 'Comment deleted'), 'success');
-    refresh();
+    onDone({ action, ids: [item.id], ...(action === 'ban' ? { authorId: item.authorId } : {}) });
   };
-  const mark = async (action: 'read' | 'unread' | 'archive' | 'unarchive' | 'unflag') => {
+  const mark = async (action: MarkAction) => {
     const res = await fetch('/inbox/mark', { method: 'POST', body: JSON.stringify({ ids: [item.id], action }) });
-    if (action === 'unflag') {
-      if (!res.ok) return toaster.show(t('could_not_save', 'Could not save'), 'warning');
-      toaster.show(t('flag_removed', 'Flag removed'), 'success');
-    }
-    refresh();
+    if (!res.ok) return toaster.show(t('could_not_save', 'Could not save'), 'warning');
+    if (action === 'unflag') toaster.show(t('flag_removed', 'Flag removed'), 'success');
+    onDone({ action, ids: [item.id] });
   };
 
   return (
@@ -461,6 +464,32 @@ export const Inbox = () => {
     mutateTags();
     mutateMuted();
   }, []);
+  // show what was just done right away, then check with the server
+  const onDone = ({ action, ids, authorId }: Done) => {
+    const hit = (i: Item) => ids.includes(i.id) || (!!authorId && i.platform === 'facebook' && i.authorId === authorId);
+    const leaves =
+      action === 'delete' ||
+      (['archive', 'hide', 'ban'].includes(action) && (status === 'open' || status === 'unread')) ||
+      (action === 'unarchive' && status === 'archived') ||
+      (action === 'read' && status === 'unread') ||
+      (action === 'unflag' && flaggedOnly);
+    const now = new Date().toISOString();
+    const change: Partial<Item> =
+      action === 'read' ? { readAt: now } : action === 'unread' ? { readAt: null } : action === 'unarchive' ? { archivedAt: null } : action === 'unflag' ? { alertWords: null } : { readAt: now, archivedAt: now };
+    mutate(
+      (d) => {
+        if (!d?.items) return d;
+        if (!leaves) return { ...d, items: d.items.map((i) => (hit(i) ? { ...i, ...change } : i)) };
+        const items = d.items.filter((i) => !hit(i));
+        return { ...d, items, total: Math.max(0, d.total - (d.items.length - items.length)) };
+      },
+      { revalidate: true }
+    );
+    if (leaves) setSelected((s) => s.filter((id) => !ids.includes(id)));
+    mutateCounts();
+    // a ban also mutes them
+    if (action === 'ban') mutateMuted();
+  };
   const toggle = (list: string[], set: (v: string[]) => void, v: string) => {
     set(list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
     setPage(0);
@@ -481,8 +510,9 @@ export const Inbox = () => {
   const markAllRead = async () => {
     const ids = (data?.items || []).filter((i) => !i.readAt).map((i) => i.id);
     if (!ids.length) return;
-    await fetch('/inbox/mark', { method: 'POST', body: JSON.stringify({ ids, action: 'read' }) });
-    refresh();
+    const res = await fetch('/inbox/mark', { method: 'POST', body: JSON.stringify({ ids, action: 'read' }) });
+    if (!res.ok) return toaster.show(t('could_not_save', 'Could not save'), 'warning');
+    onDone({ action: 'read', ids });
   };
   const bulk = async (action: 'read' | 'archive' | 'unarchive' | 'unflag' | 'delete') => {
     if (!selected.length && !allMatching) return;
@@ -500,7 +530,8 @@ export const Inbox = () => {
       toaster.show(t('bulk_done', 'Done: {{n}} items', { n: r?.updated ?? r?.deleted ?? 0 }), 'success');
     }
     if (action !== 'read') (setSelected([]), setAllMatching(null), setPage(0));
-    refresh();
+    if (allMatching) refresh();
+    else onDone({ action, ids: selected });
   };
   const unmute = async (p: Person) => {
     await fetch(`/inbox/people/${p.id}`, { method: 'PUT', body: JSON.stringify({ muted: false }) });
@@ -757,6 +788,7 @@ export const Inbox = () => {
                 channel={channelById.get(item.integrationId)}
                 allTags={(tags || []).map((x) => x.tag)}
                 refresh={refresh}
+                onDone={onDone}
                 selected={selected.includes(item.id)}
                 onSelect={(on) => setSelected((s) => (on ? [...s, item.id] : s.filter((x) => x !== item.id)))}
               />

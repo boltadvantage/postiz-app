@@ -1,6 +1,7 @@
 // Bolt Advantage: who followed (and on Nostr, unfollowed) each channel, for the
 // inbox's Follows tab. Off per channel until turned on; each channel can show
 // only notable followers (verified and/or at least N followers of their own, whichever are set).
+import { anyOf, filterPeople } from './people.filter';
 import { Injectable, Logger } from '@nestjs/common';
 import { Integration } from '@prisma/client';
 import dayjs from 'dayjs';
@@ -196,18 +197,18 @@ export class FollowsService {
     const settings = await followSettings(this._prisma, organizationId);
     const on = Object.entries(settings).filter(([id, s]) => s.on && (!f.integrationIds?.length || f.integrationIds.includes(id)));
     if (!on.length) return null;
-    const people = await this._prisma.inboxPerson.findMany({ where: { organizationId, platform: { in: FOLLOW_PLATFORMS } } });
+    const people = await this._prisma.inboxPerson.findMany({ where: { ...(f.q ? { organizationId } : filterPeople(organizationId, f)), platform: { in: FOLLOW_PLATFORMS } } });
     const and: any[] = [{ OR: on.map(([id, s]) => notableWhere(id, s)) }];
     const muted = people.filter((p) => p.muted);
-    if (!f.showMuted && muted.length) and.push({ NOT: { OR: muted.map((p) => ({ platform: p.platform, authorId: p.authorId })) } });
+    if (!f.showMuted && muted.length) and.push({ NOT: { OR: anyOf(muted) } });
     if (f.tag) {
       const tagged = people.filter((p) => p.tags.toLowerCase().includes(`"${f.tag!.toLowerCase()}"`));
-      and.push(tagged.length ? { OR: tagged.map((p) => ({ platform: p.platform, authorId: p.authorId })) } : { id: '__none__' });
+      and.push(tagged.length ? { OR: anyOf(tagged) } : { id: '__none__' });
     }
     if (f.q) {
       const q = f.q.toLowerCase();
       const hits = people.filter((p) => `${p.name || ''} ${p.handle || ''}`.toLowerCase().includes(q));
-      and.push(hits.length ? { OR: hits.map((p) => ({ platform: p.platform, authorId: p.authorId })) } : { id: '__none__' });
+      and.push(hits.length ? { OR: anyOf(hits) } : { id: '__none__' });
     }
     const status = f.unreadOnly ? 'unread' : f.status || 'open';
     return {
