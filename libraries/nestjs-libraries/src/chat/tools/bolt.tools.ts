@@ -44,7 +44,7 @@ export class BoltInboxListTool implements AgentToolInterface {
       description: `
 List what people posted at the user's channels: Nostr and X mentions, replies and quotes, comments on their Facebook Pages' and Instagram accounts' posts (kind "reply", platform "facebook"/"instagram"), and Instagram posts that tagged them (kind "mention", platform "instagram"). Newest first, 50 per page.
 Muted people are left out unless showMuted is true. Each item has an "id" (use it with boltInboxRespondTool), the text, who wrote it ("person", with the user's private tags and notes), the post of theirs it answers ("inReplyToText"), and whether it was already read, replied to, reposted or quoted.
-"toUs" is false when the item answers another commenter in the user's thread rather than the user (null when not known yet); toUsOnly leaves those out, but items with alert words ("alertWords") always show. hideUnnamed leaves out Facebook comments whose writer isn't known yet.
+"toUs" is false when the item answers another commenter in the user's thread rather than the user (null when not known yet); toUsOnly leaves those out, but items with alert words ("alertWords") always show. flaggedOnly lists just those flagged items; take a wrong flag off with boltInboxMarkTool action "unflag". hideUnnamed leaves out Facebook comments whose writer isn't known yet.
 Direct messages are separate: use boltConversationsListTool.
 `,
       inputSchema: z.object({
@@ -55,6 +55,7 @@ Direct messages are separate: use boltConversationsListTool.
         q: z.string().optional().describe('Search text (case-insensitive)'),
         showMuted: z.boolean().optional(),
         toUsOnly: z.boolean().optional().describe('Only items aimed at the user, not replies to other commenters (alert-word items still show)'),
+        flaggedOnly: z.boolean().optional().describe('Only items flagged for an alert word'),
         hideUnnamed: z.boolean().optional(),
         page: z.number().int().min(0).optional(),
       }),
@@ -224,12 +225,12 @@ export class BoltInboxMarkTool implements AgentToolInterface {
       id: 'boltInboxMarkTool',
       mcp: write('Mark Inbox Items or Conversations', false),
       description: `
-Mark inbox items (target "items", ids from boltInboxListTool), direct-message conversations (target "conversations", ids from boltConversationsListTool) or follows (target "follows", ids from boltFollowsListTool) as read, unread, archived or unarchived. Only changes the user's inbox, nothing on the social network.
+Mark inbox items (target "items", ids from boltInboxListTool), direct-message conversations (target "conversations", ids from boltConversationsListTool) or follows (target "follows", ids from boltFollowsListTool) as read, unread, archived or unarchived. For items, "unflag" takes off the alert-word flag (a false alarm); it stays off, and if the writer is muted the item goes back to being hidden. Only changes the user's inbox, nothing on the social network.
 `,
       inputSchema: z.object({
         target: z.enum(['items', 'conversations', 'follows']),
         ids: z.array(z.string()).min(1).max(500),
-        action: z.enum(['read', 'unread', 'archive', 'unarchive']),
+        action: z.enum(['read', 'unread', 'archive', 'unarchive', 'unflag']).describe('"unflag" is for items only'),
       }),
       outputSchema,
       execute: async (input, context) =>
@@ -254,10 +255,10 @@ export class BoltInboxMarkMatchingTool implements AgentToolInterface {
       id: 'boltInboxMarkMatchingTool',
       mcp: write('Mark / Archive / Delete Everything Matching Inbox Filters', true),
       description: `
-"Select everything" for the inbox: mark read or unread, archive, unarchive, or delete every inbox item that matches the filters, on all pages at once (not only the 50 boltInboxListTool returns). Use the same filters as boltInboxListTool and check its "total" first so you know how many will change. With no filters it covers the whole open inbox, so only do that when the user clearly asked. Delete only removes items from the user's inbox, nothing on the social network, and cannot be undone.
+"Select everything" for the inbox: mark read or unread, archive, unarchive, unflag (take off the alert-word flag), or delete every inbox item that matches the filters, on all pages at once (not only the 50 boltInboxListTool returns). Use the same filters as boltInboxListTool and check its "total" first so you know how many will change. With no filters it covers the whole open inbox, so only do that when the user clearly asked. Delete only removes items from the user's inbox, nothing on the social network, and cannot be undone.
 `,
       inputSchema: z.object({
-        action: z.enum(['read', 'unread', 'archive', 'unarchive', 'delete']),
+        action: z.enum(['read', 'unread', 'archive', 'unarchive', 'unflag', 'delete']),
         status: z.enum(['unread', 'open', 'archived', 'all']).optional().describe('Default open'),
         channels: z.array(z.string()).optional().describe('Channel (integration) ids'),
         kinds: z.array(z.enum(['mention', 'reply', 'quote'])).optional(),
@@ -266,6 +267,7 @@ export class BoltInboxMarkMatchingTool implements AgentToolInterface {
         showMuted: z.boolean().optional(),
         hideUnnamed: z.boolean().optional().describe('Leave out Facebook comments whose writer is not known yet'),
         toUsOnly: z.boolean().optional().describe('Only items aimed at the user (alert-word items still count)'),
+        flaggedOnly: z.boolean().optional().describe('Only items flagged for an alert word'),
       }),
       outputSchema,
       execute: async (input, context) => run(() => this._api.markInboxMatching(orgId(input, context), input, input.action)),

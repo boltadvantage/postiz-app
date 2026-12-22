@@ -7,6 +7,7 @@ import AuthenticationComponent from '@gitroom/frontend/components/settings/authe
 import TwoFactorComponent from '@gitroom/frontend/components/settings/two-factor.component';
 import EmailNotificationsComponent from '@gitroom/frontend/components/settings/email-notifications.component';
 import ShortlinkPreferenceComponent from '@gitroom/frontend/components/settings/shortlink-preference.component';
+import AutoLinkPreviewComponent from '@gitroom/frontend/components/settings/auto-link-preview.component';
 import DeleteAccountComponent from '@gitroom/frontend/components/settings/delete-account.component';
 import XBudgetComponent from '@gitroom/frontend/components/settings/x-budget.component';
 import XSchedulesComponent from '@gitroom/frontend/components/settings/x-schedules.component';
@@ -32,6 +33,7 @@ export const GlobalSettings = () => {
       <MetricComponent />
       <EmailNotificationsComponent />
       <ShortlinkPreferenceComponent />
+      <AutoLinkPreviewComponent />
       <DeleteAccountComponent />
     </div>
   );

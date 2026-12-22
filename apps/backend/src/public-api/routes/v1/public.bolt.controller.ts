@@ -38,7 +38,8 @@ export class PublicBoltController {
     @Query('showMuted') showMuted?: string,
     @Query('page') page?: string,
     @Query('toUsOnly') toUsOnly?: string,
-    @Query('hideUnnamed') hideUnnamed?: string
+    @Query('hideUnnamed') hideUnnamed?: string,
+    @Query('flaggedOnly') flaggedOnly?: string
   ) {
     return this._api.inbox(org.id, {
       status,
@@ -50,6 +51,7 @@ export class PublicBoltController {
       page: Number(page) || 0,
       toUsOnly: toUsOnly === 'true',
       hideUnnamed: hideUnnamed === 'true',
+      flaggedOnly: flaggedOnly === 'true',
     });
   }
 
@@ -59,6 +61,7 @@ export class PublicBoltController {
     return wrap(() => this._api.markInboxMatching(org.id, body || {}, body?.action));
   }
 
+  /** action: read, unread, archive, unarchive, or unflag (takes off the alert-word flag). */
   @Post('/inbox/mark')
   markInbox(@GetOrgFromRequest() org: Organization, @Body() body: { ids?: string[]; action?: string }) {
     return wrap(() => this._api.markInbox(org.id, ids(body), body.action!));

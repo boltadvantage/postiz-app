@@ -1180,10 +1180,14 @@
   "delete_account": "Delete Account",
   "deletion_link_valid_until": "This deletion link is valid until {{date}}. If it has expired, you can delete your account yourself from Settings in the app, or contact support for a new deletion link.",
   "deletion_link_expired": "This deletion link has expired or is not valid. You can delete your account yourself from Settings in the app, or contact support for a new deletion link.",
-  "deletion_link_other_account": "This deletion link belongs to another account. Log in to the account you want to delete and open the link again.",
+  "deletion_link_account": "Account to delete: {{account}}",
   "account_deleted": "Your account has been deleted.",
   "could_not_delete_account": "Could not delete your account",
   "go_to_dashboard": "Go to dashboard",
   "account_already_deleted": "This account has already been deleted.",
-  "reconnect_to_fix_note": "Reconnecting the channel is required to fix this for future posts, click this icon to reconnect."
+  "reconnect_to_fix_note": "Reconnecting the channel is required to fix this for future posts, click this icon to reconnect.",
+  "link_preview_cards": "Link Preview Cards",
+  "auto_link_preview": "Automatic link preview cards",
+  "auto_link_preview_description": "Facebook and LinkedIn posts without media get a link preview card for the first link in their text. Each channel shows the link in its Link preview URL setting, where you can change it or clear it for no card. Applies to posts created in the editor, the public API and MCP.",
+  "auto_link_preview_note": "Filled automatically from the first link in the post. Change it for another card, or clear it for no card."
 }

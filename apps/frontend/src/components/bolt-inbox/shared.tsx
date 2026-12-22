@@ -305,6 +305,8 @@ export const SelectionBar: FC<{
   busy: boolean;
   onAll: (on: boolean) => void;
   onAction: (action: 'read' | 'archive' | 'unarchive' | 'delete') => void;
+  /** set when something selected carries an alert-word flag */
+  onUnflag?: () => void;
   /** who the selected items are from, for tagging, muting or noting them all at once */
   people?: Person[];
   allTags?: string[];
@@ -315,7 +317,7 @@ export const SelectionBar: FC<{
   onAllMatching?: (on: boolean) => void;
   /** which page of the list this is, shown at the end of the bar */
   pager?: React.ReactNode;
-}> = ({ count, pageCount, archived, busy, onAll, onAction, people, allTags, onPeopleSaved, total, allMatching, onAllMatching, pager }) => {
+}> = ({ count, pageCount, archived, busy, onAll, onAction, onUnflag, people, allTags, onPeopleSaved, total, allMatching, onAllMatching, pager }) => {
   const t = useT();
   const [bulk, setBulk] = useState(false);
   useEffect(() => {
@@ -343,6 +345,11 @@ export const SelectionBar: FC<{
           <button type="button" disabled={busy} onClick={() => onAction(archived ? 'unarchive' : 'archive')} className={btn}>
             {archived ? t('unarchive', 'Unarchive') : t('archive', 'Archive')}
           </button>
+          {onUnflag && (
+            <button type="button" disabled={busy} onClick={onUnflag} className={btn} title={t('remove_flag_hint', 'Not a problem: take the flag off. The comment stays.')}>
+              {t('remove_flag', 'Remove flag')}
+            </button>
+          )}
           {people && onPeopleSaved && (
             <button
               type="button"

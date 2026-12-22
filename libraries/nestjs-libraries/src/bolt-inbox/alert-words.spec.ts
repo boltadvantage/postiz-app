@@ -24,6 +24,19 @@ describe('alert words', () => {
     expect(alertMatcher([])('fuck')).toEqual([]);
   });
 
+  it('leaves everyday words that only start like an alert word', () => {
+    const hit = alertMatcher(['ass', 'hell', 'cock', 'tit']);
+    expect(hit('Sexual assault is a crime. Assume nothing, assess the assets, assist the association')).toEqual([]);
+    expect(hit('ASSAULT')).toEqual([]);
+    expect(hit('Hello, great title, meet for a cocktail')).toEqual([]);
+    // the word itself, longer forms, disguises, and a real one next to an ordinary one still count
+    expect(hit('you asshole')).toEqual(['ass']);
+    expect(hit('asses')).toEqual(['ass']);
+    expect(hit('a$$ault')).toEqual(['ass']);
+    expect(hit('assault by an ass')).toEqual(['ass']);
+    expect(hit('hellish')).toEqual(['hell']);
+  });
+
   it('matches a quoted word only on its own', () => {
     expect(cleanWords('"ass", \u201chell\u201d, f**k, sh!t, idiot!')).toEqual(['"ass"', '"hell"', 'idiot']);
     const hit = alertMatcher(cleanWords('"ass", "hell"'));
@@ -39,5 +52,11 @@ describe('alert highlights', () => {
     const text = 'Why the f**king MAGA dumba**es, go to hell';
     const marks = alertRanges(['fuck', 'dumbass', '"hell"'], text).map(([a, b]) => text.slice(a, b));
     expect(marks).toEqual(['f**king', 'dumba**es', 'hell']);
+  });
+
+  it('marks the real hit, not an ordinary word, but still explains an old flag', () => {
+    const marks = (text: string) => alertRanges(['ass'], text).map(([a, b]) => text.slice(a, b));
+    expect(marks('assault by an ass')).toEqual(['ass']);
+    expect(marks('assault')).toEqual(['assault']);
   });
 });
