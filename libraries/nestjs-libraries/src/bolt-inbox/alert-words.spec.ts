@@ -29,6 +29,7 @@ describe('alert words', () => {
     expect(hit('Sexual assault is a crime. Assume nothing, assess the assets, assist the association')).toEqual([]);
     expect(hit('ASSAULT')).toEqual([]);
     expect(hit('Hello, great title, meet for a cocktail')).toEqual([]);
+    expect(hit('Their interpretations of it in Heller, Caetano and Bruen')).toEqual([]);
     // the word itself, longer forms, disguises, and a real one next to an ordinary one still count
     expect(hit('you asshole')).toEqual(['ass']);
     expect(hit('asses')).toEqual(['ass']);

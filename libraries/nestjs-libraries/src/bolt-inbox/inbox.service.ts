@@ -1,5 +1,6 @@
 // Bolt Advantage: the inbox — collects mentions, replies and quotes per channel,
 // keeps private tags/mutes per person, and replies, reposts, quotes or likes.
+import { anyOf, filterPeople } from './people.filter';
 import { Injectable, Logger } from '@nestjs/common';
 import { Integration } from '@prisma/client';
 import dayjs from 'dayjs';
@@ -479,7 +480,7 @@ export class InboxService {
     const and: any[] = [];
     if (!f.showMuted && muted.length) {
       // a muted person's alert-word comments still show
-      and.push({ NOT: { AND: [{ OR: muted.map((p) => ({ platform: p.platform, authorId: p.authorId })) }, { alertWords: null }] } });
+      and.push({ NOT: { AND: [{ OR: anyOf(muted) }, { alertWords: null }] } });
     }
     if (f.hideUnnamed) {
       and.push({ NOT: { platform: 'facebook', authorId: { startsWith: 'anon:' } } });
@@ -490,7 +491,7 @@ export class InboxService {
     }
     if (f.flaggedOnly) and.push({ alertWords: { not: null } });
     if (tagged) {
-      and.push(tagged.length ? { OR: tagged.map((p) => ({ platform: p.platform, authorId: p.authorId })) } : { id: '__none__' });
+      and.push(tagged.length ? { OR: anyOf(tagged) } : { id: '__none__' });
     }
     const status = f.status || 'open';
     const where: any = {
@@ -506,19 +507,19 @@ export class InboxService {
   }
 
   async list(organizationId: string, f: InboxFilters) {
-    const people = await this._prisma.inboxPerson.findMany({ where: { organizationId } });
-    const personKey = (platform: string, authorId: string) => `${platform}:${authorId}`;
-    const byKey = new Map(people.map((p) => [personKey(p.platform, p.authorId), { ...p, tags: parseTags(p.tags) }]));
+    const people = await this._prisma.inboxPerson.findMany({ where: filterPeople(organizationId, f) });
     const where = this.whereFor(organizationId, f, people);
     const page = Math.max(0, f.page || 0);
     const [total, rows] = await Promise.all([
       this._prisma.inboxItem.count({ where }),
-      this._prisma.inboxItem.findMany({ where, orderBy: { publishedAt: 'desc' }, skip: page * PAGE, take: PAGE, omit: { raw: true } } as any),
+      this._prisma.inboxItem.findMany({ where, orderBy: { publishedAt: 'desc' }, skip: page * PAGE, take: PAGE, omit: { raw: true } } as any) as Promise<any[]>,
     ]);
+    const writers = rows.length ? await this._prisma.inboxPerson.findMany({ where: { organizationId, OR: anyOf(rows) } }) : [];
+    const byKey = new Map(writers.map((p) => [`${p.platform}:${p.authorId}`, { ...p, tags: parseTags(p.tags) }]));
     return {
       total,
       pages: Math.ceil(total / PAGE),
-      items: (rows as any[]).map((r) => ({ ...r, person: byKey.get(personKey(r.platform, r.authorId)) || null })),
+      items: rows.map((r) => ({ ...r, person: byKey.get(`${r.platform}:${r.authorId}`) || null })),
     };
   }
 
@@ -530,7 +531,7 @@ export class InboxService {
         organizationId,
         readAt: null,
         archivedAt: null,
-        ...(muted.length ? { NOT: { AND: [{ OR: muted.map((p) => ({ platform: p.platform, authorId: p.authorId })) }, { alertWords: null }] } } : {}),
+        ...(muted.length ? { NOT: { AND: [{ OR: anyOf(muted) }, { alertWords: null }] } } : {}),
       },
       _count: { _all: true },
     });
@@ -555,7 +556,7 @@ export class InboxService {
   }
 
   async tags(organizationId: string) {
-    const people = await this._prisma.inboxPerson.findMany({ where: { organizationId }, select: { tags: true } });
+    const people = await this._prisma.inboxPerson.findMany({ where: { organizationId, tags: { not: '[]' } }, select: { tags: true } });
     const counts = new Map<string, number>();
     for (const p of people) for (const t of parseTags(p.tags)) counts.set(t, (counts.get(t) || 0) + 1);
     return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([tag, people]) => ({ tag, people }));
@@ -614,7 +615,7 @@ export class InboxService {
    * social network.
    */
   async markMatching(organizationId: string, f: InboxFilters, action: MarkAction | 'delete') {
-    const people = await this._prisma.inboxPerson.findMany({ where: { organizationId } });
+    const people = await this._prisma.inboxPerson.findMany({ where: filterPeople(organizationId, f) });
     const where = this.whereFor(organizationId, { ...f, page: undefined }, people);
     if (action === 'delete') {
       const r = await this._prisma.inboxItem.deleteMany({ where });
@@ -626,11 +627,12 @@ export class InboxService {
 
   /** Everyone who wrote something the inbox shows with these filters (named people only). */
   async matchingPeople(organizationId: string, f: InboxFilters) {
-    const people = await this._prisma.inboxPerson.findMany({ where: { organizationId } });
+    const people = await this._prisma.inboxPerson.findMany({ where: filterPeople(organizationId, f) });
     const where = this.whereFor(organizationId, { ...f, page: undefined }, people);
     const authors = await this._prisma.inboxItem.findMany({ where, distinct: ['platform', 'authorId'], select: { platform: true, authorId: true }, take: 5000 });
-    const wanted = new Set(authors.map((a) => `${a.platform}:${a.authorId}`));
-    return people.filter((p) => wanted.has(`${p.platform}:${p.authorId}`)).map((p) => ({ ...p, tags: parseTags(p.tags) }));
+    if (!authors.length) return [];
+    const writers = await this._prisma.inboxPerson.findMany({ where: { organizationId, OR: anyOf(authors) } });
+    return writers.map((p) => ({ ...p, tags: parseTags(p.tags) }));
   }
 
   /** Removes items from the inbox only; nothing changes on the social network. */

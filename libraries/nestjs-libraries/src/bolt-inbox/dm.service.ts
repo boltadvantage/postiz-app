@@ -1,5 +1,6 @@
 // Bolt Advantage: direct messages in the inbox — one-to-one conversations on
 // Nostr (NIP-04 and NIP-17) and X, sharing the inbox's people, tags and mutes.
+import { anyOf, filterPeople } from './people.filter';
 import { Injectable, Logger } from '@nestjs/common';
 import { Integration } from '@prisma/client';
 import dayjs from 'dayjs';
@@ -246,7 +247,8 @@ export class DmService {
     organizationId: string,
     f: { integrationIds?: string[]; status?: 'open' | 'unread' | 'archived' | 'all'; tag?: string; showMuted?: boolean; q?: string; page?: number }
   ) {
-    const people = await this._prisma.inboxPerson.findMany({ where: { organizationId } });
+    // a search also looks at names, so it needs everyone
+    const people = await this._prisma.inboxPerson.findMany({ where: f.q ? { organizationId } : filterPeople(organizationId, f) });
     const key = (platform: string, id: string) => `${platform}:${id}`;
     const parse = (s: string) => {
       try {
@@ -255,18 +257,18 @@ export class DmService {
         return [];
       }
     };
-    const byKey = new Map(people.map((p) => [key(p.platform, p.authorId), { ...p, tags: parse(p.tags) }]));
     const and: any[] = [];
     const muted = people.filter((p) => p.muted);
-    if (!f.showMuted && muted.length) and.push({ NOT: { OR: muted.map((p) => ({ platform: p.platform, peerId: p.authorId })) } });
+    if (!f.showMuted && muted.length) and.push({ NOT: { OR: anyOf(muted, 'peerId') } });
     if (f.tag) {
       const tagged = people.filter((p) => parse(p.tags).includes(f.tag!.toLowerCase()));
-      and.push(tagged.length ? { OR: tagged.map((p) => ({ platform: p.platform, peerId: p.authorId })) } : { id: '__none__' });
+      and.push(tagged.length ? { OR: anyOf(tagged, 'peerId') } : { id: '__none__' });
     }
     if (f.q) {
-      const matchPeople = people
-        .filter((p) => `${p.name || ''} ${p.handle || ''}`.toLowerCase().includes(f.q!.toLowerCase()))
-        .map((p) => ({ platform: p.platform, peerId: p.authorId }));
+      const matchPeople = anyOf(
+        people.filter((p) => `${p.name || ''} ${p.handle || ''}`.toLowerCase().includes(f.q!.toLowerCase())),
+        'peerId'
+      );
       const matchMessages = await this._prisma.inboxMessage.findMany({
         where: { organizationId, content: { contains: f.q, mode: 'insensitive' } },
         select: { conversationId: true },
@@ -287,6 +289,10 @@ export class DmService {
       this._prisma.inboxConversation.count({ where }),
       this._prisma.inboxConversation.findMany({ where, orderBy: { lastMessageAt: 'desc' }, skip: page * PAGE, take: PAGE }),
     ]);
+    const peers = rows.length
+      ? await this._prisma.inboxPerson.findMany({ where: { organizationId, OR: anyOf(rows.map((c) => ({ platform: c.platform, authorId: c.peerId }))) } })
+      : [];
+    const byKey = new Map(peers.map((p) => [key(p.platform, p.authorId), { ...p, tags: parse(p.tags) }]));
     return {
       total,
       pages: Math.ceil(total / PAGE),
@@ -341,7 +347,7 @@ export class DmService {
         organizationId,
         archivedAt: null,
         unread: { gt: 0 },
-        ...(muted.length ? { NOT: { OR: muted.map((p) => ({ platform: p.platform, peerId: p.authorId })) } } : {}),
+        ...(muted.length ? { NOT: { OR: anyOf(muted, 'peerId') } } : {}),
       },
       _count: { _all: true },
     });

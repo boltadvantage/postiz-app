@@ -72,7 +72,7 @@ const pattern = (entry: string) => {
  */
 const ORDINARY: Record<string, RegExp> = {
   ass: /^ass(a(d|il|m|nge|ssin|ult|y)|e(mbl|nt|rt|ss|t)|i(duous|gn|mil|st)|o(ciat|rt)|u(ag|m|r))/,
-  hell: /^hell(o|en)/,
+  hell: /^hell(o|en|er)/,
   cock: /^cock(atoo|erel|ney|pit|roach|tail)/,
   tit: /^tit(an|h|l|ra|ul)/,
   cum: /^cum(berland|bersome|in$|mings|mins|ul)/,
