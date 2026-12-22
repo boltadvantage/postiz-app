@@ -10,6 +10,7 @@ import {
   SocialProvider,
 } from '@gitroom/nestjs-libraries/integrations/social/social.integrations.interface';
 import { lookup } from 'mime-types';
+import { gifForX } from '@gitroom/nestjs-libraries/bolt-media/x-gif';
 import sharp from 'sharp';
 import { setHeartbeatDetails } from '@gitroom/nestjs-libraries/temporal/temporal.heartbeat';
 import {
@@ -805,6 +806,49 @@ export class XProvider extends SocialAbstract implements SocialProvider {
     }
   }
 
+  // Bolt Advantage: the picture is prepared once, outside the retry - encoding
+  // it again for every upload attempt took minutes for an animated GIF.
+  private async uploadImage(
+    client: TwitterApi,
+    path: string,
+    asArticleImage: boolean
+  ) {
+    const source = await this.readOrFetch(path);
+
+    // Articles reject GIF media, so the tweet pipeline (which converts every
+    // image to GIF) can't be reused for them - article images are uploaded as
+    // JPEG with the tweet_image category the article references them by.
+    if (asArticleImage) {
+      const jpeg = await sharp(source).resize({ width: 1000 }).jpeg().toBuffer();
+      return this.uploadWithRateLimitRetry(() =>
+        client.v2.uploadMedia(jpeg, {
+          media_type: 'image/jpeg' as any,
+          media_category: 'tweet_image' as any,
+        })
+      );
+    }
+
+    const isGif = lookup(path) === 'image/gif';
+    const image = isGif
+      ? await gifForX(source)
+      : await sharp(source).resize({ width: 1000 }).gif().toBuffer();
+    if (!image) {
+      throw new BadBody(
+        this.identifier,
+        '{}',
+        Buffer.from('{}'),
+        'This GIF is too large for X (15 MB at most), please use a smaller or shorter one, or a video'
+      );
+    }
+
+    setHeartbeatDetails(`x: upload image (${image.length} bytes)`);
+    return this.uploadWithRateLimitRetry(() =>
+      client.v2.uploadMedia(image, {
+        media_type: (lookup(path) || '') as any,
+      })
+    );
+  }
+
   private async uploadMediaEntries(
     client: TwitterApi,
     postDetails: PostDetails<any>[],
@@ -824,37 +868,10 @@ export class XProvider extends SocialAbstract implements SocialProvider {
                   this.uploadVideoInChunks(client, m.path)
                 )
               : {
-                  // Articles reject GIF media, so the tweet pipeline (which
-                  // converts every image to GIF) can't be reused for them -
-                  // article images are uploaded as JPEG with the tweet_image
-                  // category the article references them by.
-                  mediaId: await this.uploadWithRateLimitRetry(async () =>
+                  mediaId: await this.uploadImage(
+                    client,
+                    m.path,
                     asArticleImage
-                      ? client.v2.uploadMedia(
-                          await sharp(await this.readOrFetch(m.path))
-                            .resize({
-                              width: 1000,
-                            })
-                            .jpeg()
-                            .toBuffer(),
-                          {
-                            media_type: 'image/jpeg' as any,
-                            media_category: 'tweet_image' as any,
-                          }
-                        )
-                      : client.v2.uploadMedia(
-                          await sharp(await this.readOrFetch(m.path), {
-                            animated: lookup(m.path) === 'image/gif',
-                          })
-                            .resize({
-                              width: 1000,
-                            })
-                            .gif()
-                            .toBuffer(),
-                          {
-                            media_type: (lookup(m.path) || '') as any,
-                          }
-                        )
                   ),
                   processing: false,
                 },
