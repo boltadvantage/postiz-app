@@ -21,6 +21,7 @@ export * from './streak.workflow';
 export * from './generate.video.workflow';
 export * from './process.media.workflow';
 export * from './clipping.workflow';
+export * from './clipping.workflow.v2';
 export * from './bolt-analytics.workflow';
 export * from './bolt-inbox.workflow';
 export * from './encrypt.tokens.workflow';

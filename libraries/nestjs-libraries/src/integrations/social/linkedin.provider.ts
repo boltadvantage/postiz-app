@@ -85,6 +85,7 @@ export class LinkedinProvider extends SocialAbstract implements SocialProvider {
   refreshWait = true;
   refreshRepeat = true;
   editor = 'normal' as const;
+  autoLinkPreview = true;
   dto = LinkedinDto;
   maxLength() {
     return 3000;
