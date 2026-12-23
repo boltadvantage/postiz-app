@@ -228,3 +228,47 @@ export function planPushBack(slotTimes: Date[], posts: QueuedPost[]): { front: D
   }
   return { front: free[0], moves };
 }
+
+export type QueueMove = { id: string; from: Date; to: Date };
+/**
+ * moved: take the spot; same: already there; custom: the post isn't on a queue
+ * time; no-slot: no queue time in the target window; repeating: a repeating
+ * post holds that queue time.
+ */
+export type QueueMovePlan = { status: 'moved' | 'same' | 'custom' | 'no-slot' | 'repeating'; to?: Date; moves: QueueMove[] };
+
+/**
+ * Drag a queued post to another queue time. It takes the first queue time in
+ * the window [from, to), and the queued posts between that time and its old
+ * one each shift one queue time toward the old one: later when it moves up,
+ * earlier when it moves down. An open time on the way absorbs the shift.
+ * Fixed (repeating) posts keep their time and posts at custom times never move.
+ */
+export function planMove(slotTimes: Date[], posts: QueuedPost[], id: string, window: { from: Date; to: Date }): QueueMovePlan {
+  const post = posts.find((p) => p.id === id);
+  const fixed = new Set(posts.filter((p) => p.fixed).map((p) => minuteKey(p.at)));
+  const free = slotTimes.filter((s) => !fixed.has(minuteKey(s)));
+  const old = post && !post.fixed ? free.findIndex((s) => minuteKey(s) === minuteKey(post.at)) : -1;
+  if (!post || old < 0) return { status: 'custom', moves: [] };
+  const inWindow = (s: Date) => s >= window.from && s < window.to;
+  if (inWindow(free[old])) return { status: 'same', to: free[old], moves: [] };
+  const target = free.findIndex(inWindow);
+  if (target < 0) return { status: slotTimes.some(inWindow) ? 'repeating' : 'no-slot', moves: [] };
+  const step = target < old ? 1 : -1;
+  const moves: QueueMove[] = [];
+  for (let i = target; i !== old; i += step) {
+    const here = posts.filter((p) => !p.fixed && minuteKey(p.at) === minuteKey(free[i]));
+    if (!here.length) break;
+    for (const p of here) moves.push({ id: p.id, from: p.at, to: free[i + step] });
+  }
+  return { status: 'moved', to: free[target], moves: [{ id, from: post.at, to: free[target] }, ...moves] };
+}
+
+/** The queue times a repeating post lands on, now and on its later repeats. */
+export function repeatTimes(slotTimes: Date[], at: Date, intervalInDays: number): Date[] {
+  const every = intervalInDays * 1440;
+  return slotTimes.filter((s) => {
+    const minutes = minuteKey(s) - minuteKey(at);
+    return minutes >= 0 && minutes % every === 0;
+  });
+}

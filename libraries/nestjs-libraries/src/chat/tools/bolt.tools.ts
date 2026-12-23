@@ -450,6 +450,30 @@ This reschedules other posts, so tell the user and get their confirmation first.
 }
 
 @Injectable()
+export class BoltQueueMoveTool implements AgentToolInterface {
+  constructor(private _api: BoltApiService) {}
+  name = 'boltQueueMoveTool';
+  optionalOnSelfHosted = true;
+  run() {
+    return createTool({
+      id: 'boltQueueMoveTool',
+      mcp: write('Move a Queued Post to Another Queue Time', false),
+      description: `
+Move a queued post to another of its channel's queue times (earlier or later), keeping the queue's times as they are: it takes that time, and the queued posts between there and its old time each shift by one queue time. An open queue time on the way absorbs the shift. Only that channel changes; repeating posts and posts at custom times stay put.
+"postId" and the queue times come from boltQueueTool. To move a post to a time that isn't a queue time, use postDateTool instead.
+This reschedules other posts, so tell the user and get their confirmation first. "moved" lists every post that changed.
+`,
+      inputSchema: z.object({
+        postId: z.string(),
+        to: z.string().describe("The queue time to take, in UTC, for example 2026-12-28T14:00:00"),
+      }),
+      outputSchema,
+      execute: async (input, context) => run(() => this._api.queueMove(orgId(input, context), input.postId, input.to)),
+    });
+  }
+}
+
+@Injectable()
 export class BoltQueueUpdateTool implements AgentToolInterface {
   constructor(private _api: BoltApiService) {}
   name = 'boltQueueUpdateTool';
@@ -778,6 +802,7 @@ export const boltTools = [
   BoltPeopleTool,
   BoltQueueTool,
   BoltQueueFrontTool,
+  BoltQueueMoveTool,
   BoltQueueUpdateTool,
   BoltPostingPauseTool,
   BoltAnalyticsTool,

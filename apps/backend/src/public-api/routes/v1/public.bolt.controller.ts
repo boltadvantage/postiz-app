@@ -239,6 +239,12 @@ export class PublicBoltController {
     return this._api.nextOpenTimes(org.id, integrationId, Number(count) || 1);
   }
 
+  /** Body: { postId, to } — to is one of the channel's queue times (UTC). The queued posts in between shift by one. */
+  @Post('/queue/move')
+  moveQueued(@GetOrgFromRequest() org: Organization, @Body() body: { postId?: string; to?: string }) {
+    return wrap(() => this._api.queueMove(org.id, String(body?.postId || ''), body?.to));
+  }
+
   @Post('/queue/:integrationId/front')
   front(@GetOrgFromRequest() org: Organization, @Param('integrationId') integrationId: string) {
     return wrap(() => this._api.queueFront(org.id, integrationId));

@@ -392,6 +392,18 @@ export class BoltApiService {
     return { integrationId, time: res.date, moved: res.moved };
   }
 
+  /** Move a queued post to another of its channel's queue times (exact time); the ones in between shift by one. */
+  async queueMove(orgId: string, postId: string, to: unknown) {
+    const at = new Date(typeof to === 'string' && !/(Z|[+-]\d{2}:?\d{2})$/i.test(to) ? `${to}Z` : String(to));
+    if (Number.isNaN(at.getTime())) throw new Error('Send "to" as a UTC time, like 2026-12-28T14:00:00');
+    at.setUTCSeconds(0, 0);
+    const res = await this._posts.boltQueueMove(orgId, postId, at.toISOString(), new Date(at.getTime() + 60000).toISOString());
+    if (res.status === 'custom') throw new Error("This post isn't waiting at one of its channel's queue times");
+    if (res.status === 'no-slot') throw new Error("That isn't one of the channel's upcoming queue times");
+    if (res.status === 'repeating') throw new Error('A repeating post holds that queue time');
+    return { postId, time: res.date, moved: res.moved };
+  }
+
   async setPaused(orgId: string, paused: boolean) {
     return paused ? { paused: true, ...(await this._pause.pause(orgId)) } : { paused: false, ...(await this._posts.resumePosting(orgId)) };
   }

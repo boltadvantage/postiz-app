@@ -98,6 +98,12 @@ export class QueueController {
     return res;
   }
 
+  /** Drag a queued post to the first queue time in [from, to); the ones in between shift by one. */
+  @Post('/move/:postId')
+  move(@GetOrgFromRequest() org: Organization, @Param('postId') postId: string, @Body() body: { from?: string; to?: string }) {
+    return this._posts.boltQueueMove(org.id, postId, String(body?.from), String(body?.to));
+  }
+
   @Get('/:integrationId/next')
   async next(
     @GetOrgFromRequest() org: Organization,

@@ -1,5 +1,10 @@
 'use client';
 
+import {
+  isQueuedPost,
+  QueueDropRow,
+  useQueueMove,
+} from '@gitroom/frontend/components/bolt-queue/queue.drag';
 import { useAllNotes } from '@gitroom/frontend/components/bolt-notes/team.note';
 import React, {
   FC,
@@ -736,13 +741,24 @@ export const ListView = () => {
       <div className="absolute start-0 top-0 w-full h-full flex flex-col overflow-auto scrollbar scrollbar-thumb-fifth scrollbar-track-newBgColor">
         {groupedPosts.map(([dateKey, datePosts]) => (
           <Fragment key={dateKey}>
-            <div className="text-center text-[14px] min-h-[21px] text-textColor font-[500] mt-[10px]">
-              {newDayjs(dateKey).format(isUSCitizen() ? 'dddd, MMMM D, YYYY' : 'dddd, D MMMM YYYY')}
-            </div>
+            <QueueDropRow
+              from={newDayjs(dateKey).startOf('day')}
+              to={newDayjs(dateKey).endOf('day')}
+            >
+              <div className="text-center text-[14px] min-h-[21px] text-textColor font-[500] mt-[10px]">
+                {newDayjs(dateKey).format(isUSCitizen() ? 'dddd, MMMM D, YYYY' : 'dddd, D MMMM YYYY')}
+              </div>
+            </QueueDropRow>
             <div className="flex flex-col gap-[10px] mb-[20px] px-[10px]">
               {datePosts.map((post) => (
-                <CalendarItem
+                <QueueDropRow
                   key={post.id}
+                  postId={post.id}
+                  from={fromUtc(post.publishDate)}
+                  to={fromUtc(post.publishDate).endOf('day')}
+                >
+                <CalendarItem
+                  canDrag={isQueuedPost(post)}
                   display="day"
                   isBeforeNow={false}
                   date={fromUtc(post.publishDate)}
@@ -758,6 +774,7 @@ export const ListView = () => {
                   deletePost={deletePost(post)}
                   showTime={true}
                 />
+                </QueueDropRow>
               ))}
             </div>
           </Fragment>
@@ -805,6 +822,7 @@ export const CalendarColumn: FC<{
   } = useCalendar();
   const modal = useModals();
   const fetch = useFetch();
+  const queueMove = useQueueMove();
 
   // Use shared post actions hook
   const { editPost, deletePost, copyDebugJson, openStatistics, openMissingRelease, openPost } = usePostActions();
@@ -851,6 +869,21 @@ export const CalendarColumn: FC<{
 
       // Find the post to check its state
       const post = posts.find((p) => p.id === item.id);
+
+      // Bolt Advantage: a queued post dropped on one of its channel's queue
+      // times takes that spot and the ones in between shift by one. Anything
+      // else moves to the exact time, as before.
+      if (post && !item.interval && isQueuedPost(post)) {
+        const unit =
+          display === 'week' ? 'hour' : display === 'day' ? 'minute' : 'day';
+        const result = await queueMove(
+          post.id,
+          getDate.startOf(unit),
+          getDate.endOf(unit)
+        );
+        if (result !== 'custom' && result !== 'no-slot') return;
+      }
+
       let action: 'schedule' | 'update' = 'schedule';
 
       // Check if post is already published or queued in the past
@@ -1222,6 +1255,7 @@ export const CalendarItem: FC<{
   state: State;
   display: 'day' | 'week' | 'month';
   showTime?: boolean;
+  canDrag?: boolean;
   post: Post & {
     integration: Integration;
     tags: {
@@ -1242,6 +1276,7 @@ export const CalendarItem: FC<{
     display,
     deletePost,
     showTime,
+    canDrag = true,
     missingRelease,
     openPost,
     integrations,
@@ -1270,11 +1305,12 @@ export const CalendarItem: FC<{
         interval: !!post.intervalInDays,
         date,
       },
+      canDrag,
       collect: (monitor) => ({
         opacity: monitor.isDragging() ? 0 : 1,
       }),
     }),
-    []
+    [canDrag]
   );
   return (
     <div
