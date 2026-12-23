@@ -138,9 +138,11 @@ export class QueueService {
   /**
    * Plan "add to the front": the channel's first queue time (at least 5
    * minutes out, so a post about to go isn't moved) and which queued posts move
-   * back one queue time to free it. Null when the channel has no active queue.
+   * back one queue time to free it. `postId` is a post that is already scheduled
+   * and about to take the front: its own time counts as open, so only the posts
+   * ahead of it move. Null when the channel has no active queue.
    */
-  async frontPlan(organizationId: string, integrationId: string, now = new Date()) {
+  async frontPlan(organizationId: string, integrationId: string, postId?: string, now = new Date()) {
     const q = await this.load(integrationId);
     if (!q || q.organizationId !== organizationId || q.paused || q.slots.length === 0) {
       return null;
@@ -155,6 +157,7 @@ export class QueueService {
         parentPostId: null,
         state: 'QUEUE',
         publishDate: { gte: from, lte: dayjs(from).add(HORIZON_DAYS + 1, 'day').toDate() },
+        ...(postId ? { id: { not: postId } } : {}),
       },
       select: { id: true, publishDate: true, intervalInDays: true },
     });

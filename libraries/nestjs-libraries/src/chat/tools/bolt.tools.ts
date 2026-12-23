@@ -440,11 +440,15 @@ export class BoltQueueFrontTool implements AgentToolInterface {
       description: `
 Put a post at the front of one channel's queue: moves that channel's queued posts back one queue time each (stopping at the first open time; repeating posts and posts at custom times stay put) and returns the freed first time (UTC) in "time".
 Then schedule the new post at exactly that time with the normal scheduling tool. Call this once per channel.
+For a post that is already scheduled, send its "postId", then change its date to that time.
 This reschedules other posts, so tell the user and get their confirmation first.
 `,
-      inputSchema: z.object({ integrationId: z.string() }),
+      inputSchema: z.object({
+        integrationId: z.string(),
+        postId: z.string().optional().describe('An already scheduled post that will take the front, so its own time counts as open'),
+      }),
       outputSchema,
-      execute: async (input, context) => run(() => this._api.queueFront(orgId(input, context), input.integrationId)),
+      execute: async (input, context) => run(() => this._api.queueFront(orgId(input, context), input.integrationId, input.postId)),
     });
   }
 }

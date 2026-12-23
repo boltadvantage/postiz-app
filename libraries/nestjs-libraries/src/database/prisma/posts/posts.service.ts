@@ -1934,9 +1934,9 @@ export class PostsService {
    * time). Returns that first time for the new post, or null when the channel
    * has no queue or no room.
    */
-  async boltQueueFront(orgId: string, integrationId: string) {
+  async boltQueueFront(orgId: string, integrationId: string, postId?: string) {
     return serialize(integrationId, async () => {
-      const plan = await this._queueService.frontPlan(orgId, integrationId);
+      const plan = await this._queueService.frontPlan(orgId, integrationId, postId);
       if (!plan?.front) return null;
       // latest first, so no two posts ever share a time mid-way
       for (const m of [...plan.moves].reverse()) {
