@@ -1275,6 +1275,7 @@ export const CalendarItem: FC<{
   showTime?: boolean;
   canDrag?: boolean;
   post: Post & {
+    queued?: boolean;
     integration: Integration;
     tags: {
       tag: Tags;
@@ -1305,6 +1306,8 @@ export const CalendarItem: FC<{
   // Bolt Advantage: private team note marker
   const { data: notes } = useAllNotes();
   const note = post.group ? notes?.[post.group] : undefined;
+  // Bolt Advantage: in its channel's queue, not scheduled at a time of its own
+  const queued = state === 'QUEUE' && !!post.queued;
   const reconnectSuggested = useReconnectSuggested('calendar');
   const channel = integrations.find((p) => p.id === post.integration?.id);
   const canReconnect = !!suggestedFeatures('calendar', channel).length;
@@ -1338,7 +1341,8 @@ export const CalendarItem: FC<{
         'w-full flex h-full flex-1 flex-col group',
         'relative',
         state === 'ERROR' && 'rounded-[10px] ring-2 ring-red-500',
-        state === 'PUBLISHED' && 'rounded-[10px] ring-2 ring-green-500'
+        state === 'PUBLISHED' && 'rounded-[10px] ring-2 ring-green-500',
+        queued && 'rounded-[10px] ring-2 ring-cyan-400'
       )}
       style={{
         opacity,
@@ -1365,6 +1369,18 @@ export const CalendarItem: FC<{
           )}
         >
           ✓
+        </div>
+      )}
+      {queued && (
+        <div
+          className={clsx(
+            'absolute -top-[6px] -start-[6px] z-[16] w-[18px] h-[18px] rounded-full bg-cyan-400 flex items-center justify-center text-black text-[11px] font-bold',
+            display === 'month' && 'mobile:hidden'
+          )}
+          data-tooltip-id="tooltip"
+          data-tooltip-content={t('in_the_queue', "In this channel's queue")}
+        >
+          Q
         </div>
       )}
       {!!post.note && (

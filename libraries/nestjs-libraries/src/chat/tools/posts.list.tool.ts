@@ -83,6 +83,9 @@ Pass "includeAttachments": true to also get each post's "attachments" (media alr
                 .describe('The post id'),
               publishDate: z.string().describe('UTC time'),
               state: z.string().describe('QUEUE, DRAFT, PUBLISHED or ERROR'),
+              queued: z
+                .boolean()
+                .describe("true: the post is in its channel's queue and follows the queue's times; false on a scheduled post: it has a time of its own"),
               error: z
                 .string()
                 .nullable()
@@ -159,6 +162,7 @@ Pass "includeAttachments": true to also get each post's "attachments" (media alr
                 .utc()
                 .format('YYYY-MM-DDTHH:mm:ss'),
               state: p.state,
+              queued: !!p.queued,
               error: p.error ?? null,
               note: p.note ?? null,
               content: p.content || '',
