@@ -3,6 +3,7 @@
 // AI agents use and the API-key public API — so both always match. Also client costs.
 import { Injectable } from '@nestjs/common';
 import { NotesService } from '@gitroom/nestjs-libraries/bolt-notes/notes.service';
+import { TagsService } from '@gitroom/nestjs-libraries/bolt-tags/tags.service';
 import { INBOX_ACTIONS, InboxService, MARK_ACTIONS, MODERATE_ACTIONS } from '@gitroom/nestjs-libraries/bolt-inbox/inbox.service';
 import { DmService } from '@gitroom/nestjs-libraries/bolt-inbox/dm.service';
 import { FollowsService } from '@gitroom/nestjs-libraries/bolt-inbox/follows.service';
@@ -51,7 +52,8 @@ export class BoltApiService {
     private _follows: FollowsService,
     private _competitors: CompetitorsService,
     private _canva: CanvaService,
-    private _notes: NotesService
+    private _notes: NotesService,
+    private _tags: TagsService
   ) {}
 
   // ---------- team notes ----------
@@ -64,6 +66,35 @@ export class BoltApiService {
   /** Set the private team note on a post; empty text removes it. */
   async setPostNote(orgId: string, postId: string, text: unknown, by = 'API') {
     return this._notes.set(orgId, await this._notes.groupOf(orgId, postId), text, by);
+  }
+
+  // ---------- post tags (the colored labels on calendar posts) ----------
+
+  async postTags(orgId: string) {
+    return { tags: await this._tags.list(orgId) };
+  }
+
+  /** Returns the existing tag when the name is taken (created: false). */
+  createPostTag(orgId: string, input: { name?: unknown; color?: unknown }) {
+    return this._tags.create(orgId, input);
+  }
+
+  updatePostTag(orgId: string, id: string, input: { name?: unknown; color?: unknown }) {
+    return this._tags.update(orgId, id, input);
+  }
+
+  /** Also takes the tag off every post. */
+  deletePostTag(orgId: string, id: string) {
+    return this._tags.remove(orgId, id);
+  }
+
+  async tagsOnPosts(orgId: string, postIds: unknown) {
+    return { posts: await this._tags.onPosts(orgId, postIds) };
+  }
+
+  /** action: add, remove or set. Tags by name or id; every channel of a post gets the same tags. */
+  async changeTagsOnPosts(orgId: string, postIds: unknown, action: unknown, tags: unknown) {
+    return { posts: await this._tags.change(orgId, postIds, action, tags) };
   }
 
   // ---------- Canva ----------

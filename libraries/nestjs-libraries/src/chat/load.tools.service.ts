@@ -86,6 +86,7 @@ export class LoadToolsService {
         - List groups (customers) and filter the channels by a group
         - Read the inbox (mentions, replies, quotes on Nostr and X) and reply, repost, quote or like (boltInboxListTool, boltInboxRespondTool); hide, delete or ban on Facebook/Instagram comments (boltInboxModerateTool)
         - Keep instructions, approvals and reminders about a post in its private team note (boltPostNoteTool), never in the post text
+        - Organize posts with tags, the calendar's colored labels: list, create, rename, recolor or delete them, and put them on or take them off posts (boltTagsTool, boltTagSaveTool, boltTagDeleteTool, boltPostTagsTool)
         - Read and answer direct messages (boltConversationsListTool, boltConversationReadTool, boltMessageSendTool)
         - Tag, note or mute people in the inbox privately (boltPeopleTool)
         - See and change each channel's posting queue, and pause or resume all posting (boltQueueTool, boltQueueFrontTool, boltQueueUpdateTool, boltPostingPauseTool)

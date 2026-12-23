@@ -659,8 +659,110 @@ Leave "text" out to read the note. Send "text" to replace it; an empty string re
   }
 }
 
+@Injectable()
+export class BoltTagsTool implements AgentToolInterface {
+  constructor(private _api: BoltApiService) {}
+  name = 'boltTagsTool';
+  optionalOnSelfHosted = true;
+  run() {
+    return createTool({
+      id: 'boltTagsTool',
+      mcp: read('List Post Tags'),
+      description: `
+List the tags posts can have (the colored labels on the calendar): id, name and color. These are only for organizing posts and are never published; they are not hashtags, and not the private tags on people in the inbox (boltPeopleTool).
+`,
+      inputSchema: z.object({}),
+      outputSchema,
+      execute: async (input, context) => run(() => this._api.postTags(orgId(input, context))),
+    });
+  }
+}
+
+@Injectable()
+export class BoltTagSaveTool implements AgentToolInterface {
+  constructor(private _api: BoltApiService) {}
+  name = 'boltTagSaveTool';
+  optionalOnSelfHosted = true;
+  run() {
+    return createTool({
+      id: 'boltTagSaveTool',
+      mcp: write('Create or Change a Post Tag', false),
+      description: `
+Create a post tag (leave "id" out, "name" is required), or rename or recolor one (its "id" from boltTagsTool, plus the new "name" and/or "color"). A changed tag changes on every post that has it.
+Creating a name that already exists returns the existing tag ("created": false).
+`,
+      inputSchema: z.object({
+        id: z.string().optional().describe('Tag id to change; omit to create a new tag'),
+        name: z.string().optional(),
+        color: z.string().optional().describe('Hex color like #942828'),
+      }),
+      outputSchema,
+      execute: async (input, context) =>
+        run(() => {
+          const { id, name, color } = input;
+          return id ? this._api.updatePostTag(orgId(input, context), id, { name, color }) : this._api.createPostTag(orgId(input, context), { name, color });
+        }),
+    });
+  }
+}
+
+@Injectable()
+export class BoltTagDeleteTool implements AgentToolInterface {
+  constructor(private _api: BoltApiService) {}
+  name = 'boltTagDeleteTool';
+  optionalOnSelfHosted = true;
+  run() {
+    return createTool({
+      id: 'boltTagDeleteTool',
+      mcp: { annotations: { title: 'Delete a Post Tag', readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false } },
+      description: `
+Delete a post tag everywhere: it comes off every post that has it, and this can't be undone. The posts themselves stay. Confirm with the user first.
+To take a tag off some posts only, use boltPostTagsTool.
+`,
+      inputSchema: z.object({ id: z.string().describe('Tag id from boltTagsTool') }),
+      outputSchema,
+      execute: async (input, context) => run(() => this._api.deletePostTag(orgId(input, context), input.id)),
+    });
+  }
+}
+
+@Injectable()
+export class BoltPostTagsTool implements AgentToolInterface {
+  constructor(private _api: BoltApiService) {}
+  name = 'boltPostTagsTool';
+  optionalOnSelfHosted = true;
+  run() {
+    return createTool({
+      id: 'boltPostTagsTool',
+      mcp: write('Read / Change the Tags on Posts', false),
+      description: `
+Read or change the tags on existing posts, whatever their state (draft, scheduled or published), by their post ids from postsListTool, up to 200 at once.
+"add" puts the tags on and keeps the others, "remove" takes them off, "set" leaves exactly these tags (an empty list clears them). Leave "action" out to read.
+Tags are names or ids from boltTagsTool; an unknown tag is an error and changes nothing, so create it first with boltTagSaveTool.
+A post made for several channels has the same tags on all of them, so changing one changes them all. To tag a new post, use "tags" in integrationSchedulePostTool.
+`,
+      inputSchema: z.object({
+        postIds: z.array(z.string()).min(1).max(200),
+        action: z.enum(['add', 'remove', 'set']).optional().describe('Omit to read'),
+        tags: z.array(z.string()).optional().describe('Tag names or ids; required with an action'),
+      }),
+      outputSchema,
+      execute: async (input, context) =>
+        run(() =>
+          input.action
+            ? this._api.changeTagsOnPosts(orgId(input, context), input.postIds, input.action, input.tags)
+            : this._api.tagsOnPosts(orgId(input, context), input.postIds)
+        ),
+    });
+  }
+}
+
 export const boltTools = [
   BoltPostNoteTool,
+  BoltTagsTool,
+  BoltTagSaveTool,
+  BoltTagDeleteTool,
+  BoltPostTagsTool,
   BoltInboxListTool,
   BoltInboxRespondTool,
   BoltInboxModerateTool,
