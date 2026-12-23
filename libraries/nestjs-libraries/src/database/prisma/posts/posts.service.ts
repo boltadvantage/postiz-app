@@ -1944,6 +1944,31 @@ export class PostsService {
     });
   }
 
+  /**
+   * Bolt Advantage: move a queued post to the first of its channel's queue
+   * times in [from, to), shifting the queued posts in between by one queue time
+   * so the queue's times stay as they are. Anything but "moved" changed nothing.
+   */
+  async boltQueueMove(orgId: string, postId: string, from: string, to: string) {
+    const window = { from: new Date(from), to: new Date(to) };
+    if (!(window.from.getTime() < window.to.getTime())) throw new BadRequestException('Send a valid from and to');
+    const post = await this._postRepository.getPostById(postId, orgId);
+    if (!post) throw new NotFoundException('Post not found');
+    return serialize(post.integrationId || orgId, async () => {
+      const plan = await this._queueService.movePlan(orgId, postId, window);
+      if (!plan) return { status: 'custom' as const, date: null, moved: [] };
+      // farthest from the target first, the dragged post last
+      for (const m of [...plan.moves].reverse()) {
+        await this.changeDate(orgId, m.id, m.to.toISOString(), 'update');
+      }
+      return {
+        status: plan.status,
+        date: ('to' in plan && plan.to?.toISOString()) || null,
+        moved: plan.moves.map((m) => ({ id: m.id, from: m.from.toISOString(), to: m.to.toISOString() })),
+      };
+    });
+  }
+
   /** Bolt Advantage: true when posting is paused, and the post is now held for when it's resumed. */
   async boltHoldIfPaused(orgId: string, postId: string) {
     if (!(await this._pauseService.isPaused(orgId))) return false;

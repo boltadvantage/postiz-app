@@ -14,7 +14,9 @@ import {
   normalizePerDay,
   normalizeSlots,
   pickDayTimes,
+  planMove,
   planPushBack,
+  repeatTimes,
   Slot,
 } from '@gitroom/nestjs-libraries/bolt-queue/slots';
 
@@ -156,6 +158,49 @@ export class QueueService {
     return planPushBack(
       slotTimes,
       posts.map((p) => ({ id: p.id, at: p.publishDate, fixed: !!p.intervalInDays }))
+    );
+  }
+
+  /**
+   * Plan dragging a queued post to the first queue time in a window (see
+   * planMove). Null when the post isn't a waiting scheduled post.
+   */
+  async movePlan(organizationId: string, postId: string, window: { from: Date; to: Date }, now = new Date()) {
+    const post = await this._prisma.post.findFirst({
+      where: { id: postId, organizationId, deletedAt: null, parentPostId: null, state: 'QUEUE', publishDate: { gt: now } },
+      select: { id: true, integrationId: true, intervalInDays: true },
+    });
+    if (!post?.integrationId) return null;
+    const q = await this.load(post.integrationId);
+    if (post.intervalInDays || !q || q.organizationId !== organizationId || q.paused || !q.slots.length) {
+      return { status: 'custom' as const, moves: [] };
+    }
+    // a margin, so a post that is about to go out isn't touched
+    const from = dayjs(now).add(1, 'minute').toDate();
+    const slotTimes = nextSlots({ slots: q.slots, timeZone: q.timeZone, from, count: 5000, horizonDays: HORIZON_DAYS, daysOff: new Set(q.daysOff) });
+    const posts = await this._prisma.post.findMany({
+      where: {
+        integrationId: post.integrationId,
+        organizationId,
+        deletedAt: null,
+        parentPostId: null,
+        OR: [
+          { state: 'QUEUE', intervalInDays: null, publishDate: { gte: from, lte: dayjs(from).add(HORIZON_DAYS + 1, 'day').toDate() } },
+          { state: { in: ['QUEUE', 'PUBLISHED'] }, intervalInDays: { gt: 0 } },
+        ],
+      },
+      select: { id: true, publishDate: true, intervalInDays: true },
+      orderBy: { publishDate: 'asc' },
+    });
+    return planMove(
+      slotTimes,
+      posts.flatMap((p) =>
+        p.intervalInDays
+          ? repeatTimes(slotTimes, p.publishDate, p.intervalInDays).map((at) => ({ id: p.id, at, fixed: true }))
+          : [{ id: p.id, at: p.publishDate }]
+      ),
+      postId,
+      window
     );
   }
 
