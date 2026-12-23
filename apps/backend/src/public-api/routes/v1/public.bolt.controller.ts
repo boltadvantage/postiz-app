@@ -1,7 +1,7 @@
 // Bolt Advantage: the Bolt features on the API-key public API (/public/v1/bolt/...),
 // for bots and automations (n8n, Make, scripts). Same data and rules as the
 // MCP tools — both go through BoltApiService.
-import { Body, Controller, Get, HttpException, Param, Post, Put, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpException, Param, Post, Put, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { Organization } from '@prisma/client';
 import { GetOrgFromRequest } from '@gitroom/nestjs-libraries/user/org.from.request';
@@ -85,6 +85,50 @@ export class PublicBoltController {
   @Put('/posts/:id/note')
   setPostNote(@GetOrgFromRequest() org: Organization, @Param('id') id: string, @Body() body: { text?: string }) {
     return wrap(() => this._api.setPostNote(org.id, id, body?.text));
+  }
+
+  // ---------- post tags ----------
+
+  /** The tags posts can have: id, name, color. */
+  @Get('/tags')
+  postTags(@GetOrgFromRequest() org: Organization) {
+    return this._api.postTags(org.id);
+  }
+
+  /** Body: { name, color? } (color as #rrggbb). A name that exists returns that tag, with created: false. */
+  @Post('/tags')
+  createPostTag(@GetOrgFromRequest() org: Organization, @Body() body: { name?: string; color?: string }) {
+    return wrap(() => this._api.createPostTag(org.id, body || {}));
+  }
+
+  /** Body: { name?, color? } */
+  @Put('/tags/:id')
+  updatePostTag(@GetOrgFromRequest() org: Organization, @Param('id') id: string, @Body() body: { name?: string; color?: string }) {
+    return wrap(() => this._api.updatePostTag(org.id, id, body || {}));
+  }
+
+  /** Deletes the tag and takes it off every post. The posts stay. */
+  @Delete('/tags/:id')
+  deletePostTag(@GetOrgFromRequest() org: Organization, @Param('id') id: string) {
+    return wrap(() => this._api.deletePostTag(org.id, id));
+  }
+
+  /** Body: { ids: [post ids], action: add | remove | set, tags: [names or ids] }. Up to 200 posts. */
+  @Post('/posts/tags')
+  changeTagsOnPosts(@GetOrgFromRequest() org: Organization, @Body() body: { ids?: string[]; action?: string; tags?: string[] }) {
+    return wrap(() => this._api.changeTagsOnPosts(org.id, ids(body), body.action, body.tags));
+  }
+
+  /** The tags on a post (post id or group), for each channel it goes to. */
+  @Get('/posts/:id/tags')
+  tagsOnPost(@GetOrgFromRequest() org: Organization, @Param('id') id: string) {
+    return wrap(() => this._api.tagsOnPosts(org.id, [id]));
+  }
+
+  /** Body: { tags: [names or ids] }. The post ends up with exactly these; an empty list clears them. */
+  @Put('/posts/:id/tags')
+  setTagsOnPost(@GetOrgFromRequest() org: Organization, @Param('id') id: string, @Body() body: { tags?: string[] }) {
+    return wrap(() => this._api.changeTagsOnPosts(org.id, [id], 'set', body?.tags));
   }
 
   // ---------- competitors ----------

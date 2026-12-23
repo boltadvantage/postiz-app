@@ -5,6 +5,7 @@ import { Injectable } from '@nestjs/common';
 import { IntegrationService } from '@gitroom/nestjs-libraries/database/prisma/integrations/integration.service';
 import { PostsService } from '@gitroom/nestjs-libraries/database/prisma/posts/posts.service';
 import { makeId } from '@gitroom/nestjs-libraries/services/make.is';
+import { TagsService } from '@gitroom/nestjs-libraries/bolt-tags/tags.service';
 import { postBatches } from '@gitroom/nestjs-libraries/chat/tools/post.batches';
 import { AllProvidersSettings } from '@gitroom/nestjs-libraries/dtos/posts/providers-settings/all.providers.settings';
 import { Integration } from '@prisma/client';
@@ -68,7 +69,8 @@ dayjs.extend(utc);
 export class IntegrationSchedulePostTool implements AgentToolInterface {
   constructor(
     private _postsService: PostsService,
-    private _integrationService: IntegrationService
+    private _integrationService: IntegrationService,
+    private _tagsService: TagsService
   ) {}
   name = 'integrationSchedulePostTool';
 
@@ -129,6 +131,12 @@ If validation fails, the result contains output.errors describing what to fix; t
                 .enum(['draft', 'schedule', 'now'])
                 .describe(
                   'The type of the post, if we pass now, we should pass the current date also'
+                ),
+              tags: z
+                .array(z.string())
+                .optional()
+                .describe(
+                  'Optional post tags (the colored labels on the calendar, never published): names or ids from boltTagsTool. They must exist already. Channels sent as one post share all of their tags'
                 ),
               postsAndComments: z
                 .array(
@@ -211,6 +219,23 @@ If validation fails, the result contains output.errors describing what to fix; t
         ).id;
         const finalOutput = [];
 
+        // Bolt Advantage: check every tag before anything is created
+        const batches = postBatches(inputData.socialPost as any[]);
+        const batchTags: { value: string; label: string }[][] = [];
+        try {
+          for (const bucket of batches) {
+            const wanted = bucket.flatMap((p: any) => p.tags || []);
+            const tags = wanted.length
+              ? await this._tagsService.pick(organizationId, wanted)
+              : [];
+            batchTags.push(
+              tags.map((t) => ({ value: t.name, label: t.name }))
+            );
+          }
+        } catch (err: any) {
+          return { output: { errors: err?.message || 'Could not read the tags' } };
+        }
+
         const integrations = {} as Record<string, Integration>;
         for (const platform of inputData.socialPost) {
           integrations[platform.integrationId] =
@@ -284,7 +309,7 @@ If validation fails, the result contains output.errors describing what to fix; t
         // are saved in one go, so they are one post with a variation per
         // channel, like the editor makes (one calendar entry, edited and
         // deleted together). Different times stay separate posts.
-        for (const bucket of postBatches(inputData.socialPost)) {
+        for (const [index, bucket] of batches.entries()) {
           const channelPosts = bucket.map((post: any) => {
             const integration = integrations[post.integrationId];
             if (!integration) {
@@ -323,7 +348,7 @@ If validation fails, the result contains output.errors describing what to fix; t
               date: bucket[0].date,
               type: bucket[0].type as 'draft' | 'schedule' | 'now',
               shortLink: bucket.some((p: any) => p.shortLink),
-              tags: [],
+              tags: batchTags[index],
               posts: channelPosts,
             },
             'MCP'

@@ -47,7 +47,7 @@ Returns the posts in the window whatever their state (scheduled, draft, publishe
 "startDate" and "endDate" are required (UTC) - prefer a narrow window (days or weeks) over a wide one.
 Results are paged, 50 posts per page: "total" is the number of posts in the window and "hasMore" tells if there are more pages - to get the next page, call again with the same parameters and "page" + 1 (the first page is 0).
 Each call's posts widget shows only the posts of that call's page, so when you fetch several pages never say that a widget shows all of them.
-Each item has an "id", its publish date, state, error (for errored posts), note (for published posts the user should know something about), content, channel and current provider settings.
+Each item has an "id", its publish date, state, error (for errored posts), note (for published posts the user should know something about), content, channel, tags (the calendar's colored labels, change them with boltPostTagsTool) and current provider settings.
 Pass "includeAttachments": true to also get each post's "attachments" (media already uploaded to Postiz). Their "path", "alt", "thumbnail" and "thumbnailTimestamp" values can be passed straight to integrationSchedulePostTool as "attachments" to reuse the same media on another channel - do not re-upload them.
 `,
       inputSchema: z.object({
@@ -100,6 +100,9 @@ Pass "includeAttachments": true to also get each post's "attachments" (media alr
                 .any()
                 .describe('The post current provider settings'),
               group: z.string(),
+              tags: z
+                .array(z.string())
+                .describe('Names of the tags on the post'),
               integrationId: z.string(),
               platform: z.string(),
               integrationName: z.string(),
@@ -161,6 +164,7 @@ Pass "includeAttachments": true to also get each post's "attachments" (media alr
               content: p.content || '',
               settings: parseSettings(p.settings),
               group: p.group,
+              tags: (p.tags || []).map((t: any) => t.tag.name),
               integrationId: p.integration?.id,
               platform: p.integration?.providerIdentifier,
               integrationName: p.integration?.name,
