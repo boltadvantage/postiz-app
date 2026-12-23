@@ -7,6 +7,7 @@ import { FollowsService } from '@gitroom/nestjs-libraries/bolt-inbox/follows.ser
 import { CompetitorsService } from '@gitroom/nestjs-libraries/bolt-competitors/competitors.service';
 import { QueueService } from '@gitroom/nestjs-libraries/bolt-queue/queue.service';
 import { BoltAnalyticsService } from '@gitroom/nestjs-libraries/bolt-analytics/bolt-analytics.service';
+import { PostsService } from '@gitroom/nestjs-libraries/database/prisma/posts/posts.service';
 import { boltWorkerBeat } from '@gitroom/orchestrator/bolt.watchdog';
 
 @Injectable()
@@ -18,7 +19,8 @@ export class BoltInboxActivity {
     private _follows: FollowsService,
     private _competitors: CompetitorsService,
     private _queue: QueueService,
-    private _analytics: BoltAnalyticsService
+    private _analytics: BoltAnalyticsService,
+    private _posts: PostsService
   ) {}
 
   @ActivityMethod()
@@ -36,6 +38,6 @@ export class BoltInboxActivity {
   /** Sunday-morning refresh of queues set to keep their times updated. */
   @ActivityMethod()
   async adjustBoltQueues() {
-    await this._queue.adjustDue();
+    await this._queue.adjustDue(new Date(), (org, integration, change) => this._posts.boltChangeQueue(org, integration, change));
   }
 }

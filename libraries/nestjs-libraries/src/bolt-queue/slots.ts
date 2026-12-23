@@ -274,3 +274,43 @@ export function repeatTimes(slotTimes: Date[], at: Date, intervalInDays: number)
     return minutes >= 0 && minutes % every === 0;
   });
 }
+
+/**
+ * Fill a channel's queue times in order: the posts in `include` and the ones
+ * already on a queue time each take the next one, so the next post always goes
+ * out at the next queue time. A post that comes after a whole unused queue day
+ * was spaced out on purpose and never moves to an earlier day. Null when there
+ * aren't enough queue times. Fixed (repeating) posts and the rest stay put.
+ */
+export function planLineUp(slotTimes: Date[], posts: QueuedPost[], include: Set<string>, timeZone: string): QueueMove[] | null {
+  const fixed = new Set(posts.filter((p) => p.fixed).map((p) => minuteKey(p.at)));
+  const free = slotTimes.filter((s) => !fixed.has(minuteKey(s)));
+  const onTime = new Set(free.map(minuteKey));
+  const line = posts
+    .filter((p) => !p.fixed && (include.has(p.id) || onTime.has(minuteKey(p.at))))
+    .sort((a, b) => a.at.getTime() - b.at.getTime() || a.id.localeCompare(b.id));
+  if (!line.length) return [];
+  const localDay = (d: Date) => dayjs(d).tz(timeZone).format('YYYY-MM-DD');
+  const freeDays = free.map(localDay);
+  const moves: QueueMove[] = [];
+  let next = 0;
+  let previousDay = freeDays[0];
+  for (const p of line) {
+    const day = localDay(p.at);
+    if (freeDays.some((d) => d > previousDay && d < day)) {
+      while (next < free.length && freeDays[next] < day) next++;
+    }
+    if (next >= free.length) return null;
+    if (minuteKey(free[next]) !== minuteKey(p.at)) moves.push({ id: p.id, from: p.at, to: free[next] });
+    next++;
+    previousDay = day;
+  }
+  return moves;
+}
+
+/** Whether an instant is one of the queue's times (and not on a day off). */
+export function isQueueTime(q: { slots: Slot[]; timeZone: string; daysOff: string[] }, at: Date) {
+  const local = dayjs(at).tz(q.timeZone);
+  const minute = local.hour() * 60 + local.minute();
+  return !q.daysOff.includes(local.format('YYYY-MM-DD')) && q.slots.some((s) => s.day === local.day() && s.minute === minute);
+}

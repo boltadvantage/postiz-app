@@ -19,6 +19,12 @@ export class QueueController {
     private _posts: PostsService
   ) {}
 
+  /** Make a change and let the channel's queued posts follow; moved: how many did. */
+  private async follow<T>(orgId: string, integrationId: string, change: () => Promise<T>) {
+    const { result, moved } = await this._posts.boltChangeQueue(orgId, integrationId, change);
+    return { ...result, moved };
+  }
+
   @Get('/')
   list(@GetOrgFromRequest() org: Organization) {
     return this._queue.list(org.id);
@@ -47,7 +53,7 @@ export class QueueController {
     @Body() body: { daysOff?: unknown; timeZone?: string }
   ) {
     try {
-      return await this._queue.setDaysOff(org.id, integrationId, body?.daysOff, body?.timeZone);
+      return await this.follow(org.id, integrationId, () => this._queue.setDaysOff(org.id, integrationId, body?.daysOff, body?.timeZone));
     } catch (e: any) {
       throw new HttpException(e.message, 400);
     }
@@ -60,7 +66,7 @@ export class QueueController {
     @Body() body: { perDay?: unknown }
   ) {
     try {
-      return await this._queue.autoPick(org.id, integrationId, body?.perDay);
+      return await this.follow(org.id, integrationId, () => this._queue.autoPick(org.id, integrationId, body?.perDay));
     } catch (e: any) {
       throw new HttpException(e.message, 400);
     }
@@ -73,7 +79,7 @@ export class QueueController {
     @Body() body: { timeZone?: string; slots?: unknown; paused?: boolean; daysOff?: unknown; perDay?: unknown; autoAdjust?: boolean }
   ) {
     try {
-      return await this._queue.save(org.id, integrationId, body || {});
+      return await this.follow(org.id, integrationId, () => this._queue.save(org.id, integrationId, body || {}));
     } catch (e: any) {
       throw new HttpException(e.message, 400);
     }
@@ -96,6 +102,23 @@ export class QueueController {
     const res = await this._posts.boltQueueFront(org.id, integrationId);
     if (!res) throw new HttpException('This channel has no active queue times', 400);
     return res;
+  }
+
+  /** Posts outside the channel's queue times, and where they would go. Body: { ids? } picks which ones. Changes nothing. */
+  @Post('/:integrationId/line-up/preview')
+  async lineUpPreview(@GetOrgFromRequest() org: Organization, @Param('integrationId') integrationId: string, @Body() body: { ids?: string[] }) {
+    return (await this._queue.lineUpPlan(org.id, integrationId, Array.isArray(body?.ids) ? body.ids.map(String) : undefined)) || { outside: [] as unknown[], moves: [] as unknown[], noRoom: false };
+  }
+
+  /** Move them. moves: the preview's, so nothing moves if the queue changed since. */
+  @Post('/:integrationId/line-up')
+  lineUp(
+    @GetOrgFromRequest() org: Organization,
+    @Param('integrationId') integrationId: string,
+    @Body() body: { ids?: string[]; moves?: { id: string; to: string }[] }
+  ) {
+    if (!Array.isArray(body?.ids) || !Array.isArray(body?.moves)) throw new HttpException('Send ids and moves from the preview', 400);
+    return this._posts.boltQueueLineUp(org.id, integrationId, body.ids.map(String), body.moves);
   }
 
   /** Drag a queued post to the first queue time in [from, to); the ones in between shift by one. */

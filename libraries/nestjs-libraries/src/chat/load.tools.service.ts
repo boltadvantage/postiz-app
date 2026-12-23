@@ -89,7 +89,7 @@ export class LoadToolsService {
         - Organize posts with tags, the calendar's colored labels: list, create, rename, recolor or delete them, and put them on or take them off posts (boltTagsTool, boltTagSaveTool, boltTagDeleteTool, boltPostTagsTool)
         - Read and answer direct messages (boltConversationsListTool, boltConversationReadTool, boltMessageSendTool)
         - Tag, note or mute people in the inbox privately (boltPeopleTool)
-        - See and change each channel's posting queue, and pause or resume all posting (boltQueueTool, boltQueueFrontTool, boltQueueMoveTool, boltQueueUpdateTool, boltPostingPauseTool)
+        - See and change each channel's posting queue, and pause or resume all posting (boltQueueTool, boltQueueFrontTool, boltQueueMoveTool, boltQueueLineUpTool, boltQueueUpdateTool, boltPostingPauseTool)
         - Report saved analytics, real follower totals and best posting times (boltAnalyticsTool)
         - Report what each client cost in metered API use over a date range, for invoicing (boltCostsTool)
 

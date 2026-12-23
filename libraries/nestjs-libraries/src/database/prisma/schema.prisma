@@ -319,6 +319,16 @@ model ChannelQueue {
   @@index([organizationId])
 }
 
+/// Bolt Advantage: a scheduled post that belongs to its channel's queue, so it follows when the queue's times change.
+/// Only counts while the post is still at `at`: moved to a time of its own, it has left the queue.
+model BoltQueuedPost {
+  postId        String   @id
+  integrationId String
+  at            DateTime
+
+  @@index([integrationId])
+}
+
 /// Bolt Advantage: "pause all posting" for an organization.
 model BoltPostingPause {
   organizationId String    @id

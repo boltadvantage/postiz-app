@@ -245,6 +245,12 @@ export class PublicBoltController {
     return wrap(() => this._api.queueMove(org.id, String(body?.postId || ''), body?.to));
   }
 
+  /** Body: { ids?, apply? }. Puts posts left outside the queue times back on them; only a preview unless apply is true. */
+  @Post('/queue/:integrationId/line-up')
+  lineUp(@GetOrgFromRequest() org: Organization, @Param('integrationId') integrationId: string, @Body() body: { ids?: string[]; apply?: boolean }) {
+    return wrap(() => this._api.queueLineUp(org.id, integrationId, Array.isArray(body?.ids) ? body.ids.map(String) : undefined, body?.apply === true));
+  }
+
   @Post('/queue/:integrationId/front')
   front(@GetOrgFromRequest() org: Organization, @Param('integrationId') integrationId: string) {
     return wrap(() => this._api.queueFront(org.id, integrationId));

@@ -7,6 +7,7 @@ import { BoltAnalyticsQueries } from '@gitroom/nestjs-libraries/bolt-analytics/b
 import dayjsTz from 'dayjs/plugin/timezone';
 import dayjsUtc from 'dayjs/plugin/utc';
 import {
+  isQueueTime,
   isValidTimeZone,
   minuteKey,
   nextSlots,
@@ -14,9 +15,11 @@ import {
   normalizePerDay,
   normalizeSlots,
   pickDayTimes,
+  planLineUp,
   planMove,
   planPushBack,
   repeatTimes,
+  QueuedPost,
   Slot,
 } from '@gitroom/nestjs-libraries/bolt-queue/slots';
 
@@ -175,12 +178,23 @@ export class QueueService {
     if (post.intervalInDays || !q || q.organizationId !== organizationId || q.paused || !q.slots.length) {
       return { status: 'custom' as const, moves: [] };
     }
+    const { slotTimes, posts } = await this.upcoming(organizationId, post.integrationId, q, now);
+    return planMove(slotTimes, posts, postId, window);
+  }
+
+  /** A channel's coming queue times and scheduled posts; a repeating post counts as fixed at every queue time it lands on. */
+  private async upcoming(
+    organizationId: string,
+    integrationId: string,
+    q: { slots: Slot[]; timeZone: string; daysOff: string[] },
+    now: Date
+  ) {
     // a margin, so a post that is about to go out isn't touched
     const from = dayjs(now).add(1, 'minute').toDate();
     const slotTimes = nextSlots({ slots: q.slots, timeZone: q.timeZone, from, count: 5000, horizonDays: HORIZON_DAYS, daysOff: new Set(q.daysOff) });
-    const posts = await this._prisma.post.findMany({
+    const rows = await this._prisma.post.findMany({
       where: {
-        integrationId: post.integrationId,
+        integrationId,
         organizationId,
         deletedAt: null,
         parentPostId: null,
@@ -189,19 +203,95 @@ export class QueueService {
           { state: { in: ['QUEUE', 'PUBLISHED'] }, intervalInDays: { gt: 0 } },
         ],
       },
-      select: { id: true, publishDate: true, intervalInDays: true },
+      select: { id: true, group: true, content: true, publishDate: true, intervalInDays: true },
       orderBy: { publishDate: 'asc' },
     });
-    return planMove(
-      slotTimes,
-      posts.flatMap((p) =>
-        p.intervalInDays
-          ? repeatTimes(slotTimes, p.publishDate, p.intervalInDays).map((at) => ({ id: p.id, at, fixed: true }))
-          : [{ id: p.id, at: p.publishDate }]
-      ),
-      postId,
-      window
+    const marks = await this._prisma.boltQueuedPost.findMany({ where: { integrationId } });
+    const markedAt = new Map(marks.map((m) => [m.postId, m.at.getTime()]));
+    const queued = new Set(rows.filter((p) => !p.intervalInDays && markedAt.get(p.id) === p.publishDate.getTime()).map((p) => p.id));
+    const posts: QueuedPost[] = rows.flatMap((p) =>
+      p.intervalInDays
+        ? repeatTimes(slotTimes, p.publishDate, p.intervalInDays).map((at) => ({ id: p.id, at, fixed: true }))
+        : [{ id: p.id, at: p.publishDate }]
     );
+    return { slotTimes, posts, rows, queued };
+  }
+
+  /**
+   * Called whenever a post is (re)scheduled: at one of its channel's queue
+   * times it joins the queue, at any other time it leaves it. A post saved
+   * again without moving keeps what it was.
+   */
+  async mark(organizationId: string, postId: string) {
+    const post = await this._prisma.post.findFirst({
+      where: { id: postId, organizationId, parentPostId: null },
+      select: { integrationId: true, publishDate: true, state: true, deletedAt: true, intervalInDays: true },
+    });
+    if (!post?.integrationId) return;
+    if (post.state === 'QUEUE' && !post.deletedAt && !post.intervalInDays) {
+      const q = await this.load(post.integrationId);
+      if (q && !q.paused && isQueueTime(q, post.publishDate)) {
+        const data = { integrationId: post.integrationId, at: post.publishDate };
+        await this._prisma.boltQueuedPost.upsert({ where: { postId }, create: { postId, ...data }, update: data });
+        return;
+      }
+    }
+    await this._prisma.boltQueuedPost.deleteMany({ where: { postId, NOT: { at: post.publishDate } } });
+  }
+
+  /**
+   * Before a queue's times change: mark every post on them, and return the
+   * times to compare with afterwards.
+   */
+  async beforeChange(organizationId: string, integrationId: string, now: Date) {
+    const q = await this.load(integrationId);
+    if (!q || q.organizationId !== organizationId || q.paused || !q.slots.length) return '';
+    const { slotTimes, posts } = await this.upcoming(organizationId, integrationId, q, now);
+    const onTime = new Set(slotTimes.map(minuteKey));
+    for (const p of posts.filter((x) => !x.fixed && onTime.has(minuteKey(x.at)))) {
+      await this._prisma.boltQueuedPost.upsert({
+        where: { postId: p.id },
+        create: { postId: p.id, integrationId, at: p.at },
+        update: { integrationId, at: p.at },
+      });
+    }
+    return slotTimes.map(minuteKey).join();
+  }
+
+  /** After a queue's times changed: where its queued posts go now. Nothing when the times are the same or there are none. */
+  async refillPlan(organizationId: string, integrationId: string, before: string, now: Date) {
+    const q = await this.load(integrationId);
+    if (!q || q.organizationId !== organizationId || q.paused || !q.slots.length) return [];
+    const { slotTimes, posts, queued } = await this.upcoming(organizationId, integrationId, q, now);
+    if (slotTimes.map(minuteKey).join() === before) return [];
+    // a post that isn't in the queue but happens to sit on a new time keeps it
+    const line = posts.map((p) => (queued.has(p.id) ? p : { ...p, fixed: true }));
+    return planLineUp(slotTimes, line, queued, q.timeZone) || [];
+  }
+
+  /**
+   * Preview lining a channel's posts up with its queue times (see planLineUp),
+   * for posts left behind when the times changed. `include` picks which of the
+   * posts outside queue times join in; by default all but those on a day off,
+   * which were put there on purpose. Null when the channel has no active queue.
+   */
+  async lineUpPlan(organizationId: string, integrationId: string, include?: string[], now = new Date()) {
+    const q = await this.load(integrationId);
+    if (!q || q.organizationId !== organizationId || q.paused || !q.slots.length) return null;
+    const { slotTimes, posts, rows, queued } = await this.upcoming(organizationId, integrationId, q, now);
+    const onTime = new Set(slotTimes.map(minuteKey));
+    const outside = posts
+      .filter((p) => !p.fixed && !queued.has(p.id) && !onTime.has(minuteKey(p.at)))
+      .map((p) => ({ id: p.id, at: p.at, dayOff: q.daysOff.includes(dayjs(p.at).tz(q.timeZone).format('YYYY-MM-DD')) }));
+    const chosen = new Set(outside.filter((p) => (include ? include.includes(p.id) : !p.dayOff)).map((p) => p.id));
+    const moves = chosen.size ? planLineUp(slotTimes, posts, new Set([...chosen, ...queued]), q.timeZone) : [];
+    const text = new Map(rows.map((r) => [r.id, this.preview(r).text]));
+    return {
+      timeZone: q.timeZone,
+      outside: outside.map((p) => ({ ...p, text: text.get(p.id) || '', included: chosen.has(p.id) })),
+      noRoom: !moves,
+      moves: (moves || []).map((m) => ({ ...m, text: text.get(m.id) || '' })),
+    };
   }
 
   /** Earliest free queue time across the organization's channels (for "new post"). */
@@ -350,7 +440,11 @@ export class QueueService {
    * Weekly refresh: queues with "keep times updated" are re-picked on Sunday
    * from 5 AM in their own timezone, once per week.
    */
-  async adjustDue(now = new Date()) {
+  async adjustDue(
+    now = new Date(),
+    /** wraps each change so the channel's queued posts follow it (PostsService.boltChangeQueue) */
+    around: (organizationId: string, integrationId: string, change: () => Promise<unknown>) => Promise<unknown> = (_o, _i, change) => change()
+  ) {
     const queues = await this._prisma.channelQueue.findMany({ where: { autoAdjust: true } });
     let adjusted = 0;
     for (const q of queues) {
@@ -360,7 +454,7 @@ export class QueueService {
       const thisSunday5 = local.startOf('day').add(5, 'hour');
       if (q.lastAdjustedAt && dayjs(q.lastAdjustedAt).isAfter(thisSunday5.subtract(1, 'minute'))) continue;
       try {
-        await this.autoPick(q.organizationId, q.integrationId);
+        await around(q.organizationId, q.integrationId, () => this.autoPick(q.organizationId, q.integrationId));
         adjusted += 1;
       } catch {
         /* nothing to pick for this queue */
