@@ -386,8 +386,8 @@ export class BoltApiService {
   }
 
   /** Push a channel's queued posts back one queue time each and return the freed first time. */
-  async queueFront(orgId: string, integrationId: string) {
-    const res = await this._posts.boltQueueFront(orgId, integrationId);
+  async queueFront(orgId: string, integrationId: string, postId?: string) {
+    const res = await this._posts.boltQueueFront(orgId, integrationId, postId);
     if (!res) throw new Error('This channel has no active queue times');
     return { integrationId, time: res.date, moved: res.moved };
   }

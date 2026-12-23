@@ -96,8 +96,8 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
     'channels' | 'settings' | 'tags' | 'repeat' | 'date' | null
   >(null);
   const [showPostNow, setShowPostNow] = useState(false);
-  // Bolt Advantage: set by "Add to queue" once each channel has its slot
-  const [queueReady, setQueueReady] = useState(false);
+  // Bolt Advantage: the channels "Add to queue" found a slot for, to save next
+  const [queueReady, setQueueReady] = useState<string[] | null>(null);
   const [queueLoading, setQueueLoading] = useState(false);
   const [queueMenu, setQueueMenu] = useState(false);
   const postNowRef = useClickOutside<HTMLDivElement>(() => {
@@ -398,7 +398,8 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
   }, [existingData, mutate, modal, integrations, date, channelDates]);
 
   const schedule = useCallback(
-    (type: 'draft' | 'now' | 'schedule' | 'update') => async () => {
+    // only: the channels to save as `type` when already chosen (Add to queue)
+    (type: 'draft' | 'now' | 'schedule' | 'update', only?: string[]) => async () => {
       let republish = false;
       // the channels saved as another type, the rest are saved as `type`
       const saveAs: Record<string, 'draft' | 'schedule' | 'update'> = {};
@@ -497,10 +498,10 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
         });
 
         // the channels saved as `type`, the others keep their state
-        let ticked = rows.filter((p) => p.checked).map((p) => p.id);
+        let ticked = only || rows.filter((p) => p.checked).map((p) => p.id);
 
         // nothing to ask when the save leaves no channel to choose
-        if (rows.some((p) => !p.locked)) {
+        if (!only && rows.some((p) => !p.locked)) {
           const answer = await new Promise<string[] | undefined>((resolve) => {
             modal.openModal({
               id: 'change-post-channels',
@@ -1008,18 +1009,78 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
     ]
   );
 
-  // Bolt Advantage: give every selected channel its own next free queue time,
+  // Bolt Advantage: the channels of an existing post that can go to the queue
+  const queueable = existingPosts.filter((p) =>
+    ['DRAFT', 'QUEUE'].includes(p.posts?.[0]?.state as string)
+  );
+  const canQueue =
+    !addEditSets && !dummy && (!existingData?.integration || !!queueable.length);
+
+  // a post with several channels asks which of them go to the queue; undefined
+  // when the user closed the question
+  const channelsToQueue = async (): Promise<string[] | undefined> => {
+    if (!existingData?.integration) {
+      return selectedIntegrations.map((p) => p.integration.id);
+    }
+    if (queueable.length === 1) {
+      return [queueable[0].integration];
+    }
+    // a draft starts with all its draft channels, a scheduled post with the one in view
+    const drafts = existingData?.posts?.[0]?.state === 'DRAFT';
+    return new Promise((resolve) => {
+      modal.openModal({
+        id: 'queue-post-channels',
+        title: t('add_to_queue', 'Add to queue'),
+        onClose: () => resolve(undefined),
+        children: (
+          <ChannelsChecklist
+            description={
+              <>
+                {t('queue_choose_channels', 'Choose the channels to add to their queue.')}
+                <div className="mt-[10px] text-[14px]">
+                  {t(
+                    'unticked_channels_saved_note',
+                    'Unticked channels keep their status, but your edits are still saved to them.'
+                  )}
+                </div>
+              </>
+            }
+            channels={queueable.map((p) => ({
+              ...channelRow(p),
+              checked: drafts ? p.posts?.[0]?.state === 'DRAFT' : p === channel,
+            }))}
+            needsChannel={true}
+            confirmLabel={() => t('add_to_queue', 'Add to queue')}
+            onConfirm={(ids) => {
+              modal.closeById('queue-post-channels');
+              resolve(ids);
+            }}
+          />
+        ),
+      });
+    });
+  };
+
+  // Bolt Advantage: give every chosen channel its own next free queue time,
   // then schedule normally once the store has the per-channel dates.
   // front: take each channel's first queue time and push its queued posts back
-  const addToQueue = useCallback(async (front = false) => {
+  const addToQueue = async (front = false) => {
     setQueueMenu(false);
+    const ids = await channelsToQueue();
+    if (!ids?.length) {
+      return;
+    }
     setQueueLoading(true);
     try {
       const picks = await Promise.all(
-        selectedIntegrations.map(async (p) => {
-          const res = await fetch(`/queue/${p.integration.id}/next?count=1`);
+        ids.map(async (id) => {
+          const res = await fetch(`/queue/${id}/next?count=1`);
           const { dates } = res.ok ? await res.json() : { dates: [] };
-          return { integration: p.integration, date: dates?.[0] as string | undefined };
+          return {
+            id,
+            name: integrations.find((p) => p.id === id)?.name || '',
+            date: dates?.[0] as string | undefined,
+          };
         })
       );
       const missing = picks.filter((p) => !p.date);
@@ -1028,7 +1089,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
           t(
             'queue_missing_times',
             'No queue times for {{names}}. Set them on the Queue page, or pick a date.',
-            { names: missing.map((m) => m.integration.name).join(', ') }
+            { names: missing.map((m) => m.name).join(', ') }
           ),
           'warning'
         );
@@ -1037,10 +1098,16 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
       if (front) {
         // every channel has a queue (checked above), so make room on each
         for (const p of picks) {
-          const res = await fetch(`/queue/${p.integration.id}/front`, { method: 'POST' });
+          const res = await fetch(`/queue/${p.id}/front`, {
+            method: 'POST',
+            // a post already scheduled there leaves its own time open
+            body: JSON.stringify({
+              postId: queueable.find((e) => e.integration === p.id)?.posts?.[0]?.id,
+            }),
+          });
           if (!res.ok) {
             toaster.show(
-              t('queue_front_failed', 'Could not make room at the front of {{name}}\'s queue', { name: p.integration.name }),
+              t('queue_front_failed', 'Could not make room at the front of {{name}}\'s queue', { name: p.name }),
               'warning'
             );
             return;
@@ -1049,20 +1116,20 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
         }
       }
       for (const p of picks) {
-        setChannelDate(p.integration.id, fromUtc(p.date));
+        setChannelDate(p.id, fromUtc(p.date));
       }
-      setQueueReady(true);
+      setQueueReady(ids);
     } finally {
       setQueueLoading(false);
     }
-  }, [selectedIntegrations, setChannelDate]);
+  };
 
   useEffect(() => {
     if (!queueReady) {
       return;
     }
-    setQueueReady(false);
-    schedule('schedule')();
+    setQueueReady(null);
+    schedule('schedule', existingData?.integration ? queueReady : undefined)();
   }, [queueReady, channelDates]);
 
   const scheduleLabel = dummy
@@ -1093,6 +1160,20 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
                 label: t('post_now', 'Post Now'),
                 variant: 'secondary' as const,
                 onClick: schedule('now'),
+              },
+            ]
+          : []),
+        ...(canQueue
+          ? [
+              {
+                label: t('add_to_queue', 'Add to queue'),
+                variant: 'tertiary' as const,
+                onClick: () => addToQueue(false),
+              },
+              {
+                label: t('queue_next', 'Queue next'),
+                variant: 'tertiary' as const,
+                onClick: () => addToQueue(true),
               },
             ]
           : []),
@@ -1419,11 +1500,8 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
                 Save Set
               </button>
             )}
-            {/* Bolt: a new post, or a draft being finished, can go to the queue */}
-            {!addEditSets &&
-              !dummy &&
-              (!existingData?.integration ||
-                existingData?.posts?.[0]?.state === 'DRAFT') && (
+            {/* Bolt: anything that hasn't gone out yet can go to the queue */}
+            {canQueue && (
               <div className="relative flex h-[44px] rounded-[8px] bg-btnSimple">
                 <button
                   disabled={

@@ -251,9 +251,10 @@ export class PublicBoltController {
     return wrap(() => this._api.queueLineUp(org.id, integrationId, Array.isArray(body?.ids) ? body.ids.map(String) : undefined, body?.apply === true));
   }
 
+  /** Body: { postId? } — an already scheduled post that will take the front, so its own time counts as open. */
   @Post('/queue/:integrationId/front')
-  front(@GetOrgFromRequest() org: Organization, @Param('integrationId') integrationId: string) {
-    return wrap(() => this._api.queueFront(org.id, integrationId));
+  front(@GetOrgFromRequest() org: Organization, @Param('integrationId') integrationId: string, @Body() body?: { postId?: string }) {
+    return wrap(() => this._api.queueFront(org.id, integrationId, body?.postId ? String(body.postId) : undefined));
   }
 
   @Put('/queue/:integrationId')
