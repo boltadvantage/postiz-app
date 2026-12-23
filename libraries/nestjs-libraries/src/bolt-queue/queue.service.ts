@@ -239,6 +239,27 @@ export class QueueService {
     await this._prisma.boltQueuedPost.deleteMany({ where: { postId, NOT: { at: post.publishDate } } });
   }
 
+  /** Adds `queued` to posts: waiting in their channel's queue, rather than scheduled at a time of their own. */
+  async withQueued<
+    T extends { id: string; state: string; publishDate: Date; intervalInDays?: number | null; integration?: { id: string } | null }
+  >(posts: T[], now = new Date()): Promise<(T & { queued: boolean })[]> {
+    const waiting = posts.filter((p) => p.state === 'QUEUE' && !p.intervalInDays && p.integration && p.publishDate > now);
+    const queued = new Set<string>();
+    if (waiting.length) {
+      const channels = [...new Set(waiting.map((p) => p.integration!.id))];
+      const [queues, marks] = await Promise.all([
+        Promise.all(channels.map((id) => this.load(id))),
+        this._prisma.boltQueuedPost.findMany({ where: { integrationId: { in: channels } } }),
+      ]);
+      const markedAt = new Map(marks.map((m) => [m.postId, m.at.getTime()]));
+      for (const p of waiting) {
+        const q = queues[channels.indexOf(p.integration!.id)];
+        if (markedAt.get(p.id) === p.publishDate.getTime() || (q && isQueueTime(q, p.publishDate))) queued.add(p.id);
+      }
+    }
+    return posts.map((p) => ({ ...p, queued: queued.has(p.id) }));
+  }
+
   /**
    * Before a queue's times change: mark every post on them, and return the
    * times to compare with afterwards.
