@@ -251,8 +251,10 @@ export function planMove(slotTimes: Date[], posts: QueuedPost[], id: string, win
   const old = post && !post.fixed ? free.findIndex((s) => minuteKey(s) === minuteKey(post.at)) : -1;
   if (!post || old < 0) return { status: 'custom', moves: [] };
   const inWindow = (s: Date) => s >= window.from && s < window.to;
-  if (inWindow(free[old])) return { status: 'same', to: free[old], moves: [] };
+  // the first one, even when the window (the rest of a day, in the list) also
+  // covers the post's own time
   const target = free.findIndex(inWindow);
+  if (target === old) return { status: 'same', to: free[old], moves: [] };
   if (target < 0) return { status: slotTimes.some(inWindow) ? 'repeating' : 'no-slot', moves: [] };
   const step = target < old ? 1 : -1;
   const moves: QueueMove[] = [];
