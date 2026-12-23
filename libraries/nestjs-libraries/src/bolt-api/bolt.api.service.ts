@@ -404,6 +404,14 @@ export class BoltApiService {
     return { postId, time: res.date, moved: res.moved };
   }
 
+  /** Put posts left outside a channel's queue times (after the times changed) back on them. Without apply it only previews. */
+  async queueLineUp(orgId: string, integrationId: string, ids?: string[], apply = false) {
+    if (apply) return { integrationId, applied: true, ...(await this._posts.boltQueueLineUp(orgId, integrationId, ids)) };
+    const plan = await this._queue.lineUpPlan(orgId, integrationId, ids);
+    if (!plan) throw new Error('This channel has no active queue times');
+    return { integrationId, applied: false, ...plan };
+  }
+
   async setPaused(orgId: string, paused: boolean) {
     return paused ? { paused: true, ...(await this._pause.pause(orgId)) } : { paused: false, ...(await this._posts.resumePosting(orgId)) };
   }
@@ -417,20 +425,23 @@ export class BoltApiService {
     const current = (await this._queue.list(orgId)).find((c: any) => c.integration.id === integrationId);
     if (!current) throw new Error('Channel not found');
     const base = current.queue || { timeZone: 'UTC', slots: [] };
-    const settings = ['timeZone', 'slots', 'perDay', 'autoAdjust', 'paused'].some((k) => (body as any)[k] !== undefined);
-    if (settings || !current.queue) {
-      await this._queue.save(orgId, integrationId, {
-        timeZone: validZone(body.timeZone || base.timeZone),
-        slots: body.slots !== undefined ? body.slots : base.slots,
-        ...(body.perDay !== undefined ? { perDay: body.perDay } : {}),
-        ...(body.autoAdjust !== undefined ? { autoAdjust: !!body.autoAdjust } : {}),
-        // save() treats a missing "paused" as false, so carry the current value
-        paused: body.paused !== undefined ? !!body.paused : !!(base as any).paused,
-      });
-    }
-    if (body.daysOff !== undefined) await this._queue.setDaysOff(orgId, integrationId, body.daysOff, body.timeZone || base.timeZone);
-    if (body.pickBestTimes) await this._queue.autoPick(orgId, integrationId, body.perDay);
-    return (await this.queues(orgId, 3)).channels.find((c) => c.integrationId === integrationId);
+    // the queued posts follow once, after every change is in
+    const { moved } = await this._posts.boltChangeQueue(orgId, integrationId, async () => {
+      const settings = ['timeZone', 'slots', 'perDay', 'autoAdjust', 'paused'].some((k) => (body as any)[k] !== undefined);
+      if (settings || !current.queue) {
+        await this._queue.save(orgId, integrationId, {
+          timeZone: validZone(body.timeZone || base.timeZone),
+          slots: body.slots !== undefined ? body.slots : base.slots,
+          ...(body.perDay !== undefined ? { perDay: body.perDay } : {}),
+          ...(body.autoAdjust !== undefined ? { autoAdjust: !!body.autoAdjust } : {}),
+          // save() treats a missing "paused" as false, so carry the current value
+          paused: body.paused !== undefined ? !!body.paused : !!(base as any).paused,
+        });
+      }
+      if (body.daysOff !== undefined) await this._queue.setDaysOff(orgId, integrationId, body.daysOff, body.timeZone || base.timeZone);
+      if (body.pickBestTimes) await this._queue.autoPick(orgId, integrationId, body.perDay);
+    });
+    return { ...(await this.queues(orgId, 3)).channels.find((c) => c.integrationId === integrationId), queuedPostsMoved: moved };
   }
 
   // ---------- saved analytics ----------

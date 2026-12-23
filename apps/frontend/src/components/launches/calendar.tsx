@@ -823,6 +823,7 @@ export const CalendarColumn: FC<{
   const modal = useModals();
   const fetch = useFetch();
   const queueMove = useQueueMove();
+  const toaster = useToaster();
 
   // Use shared post actions hook
   const { editPost, deletePost, copyDebugJson, openStatistics, openMissingRelease, openPost } = usePostActions();
@@ -876,12 +877,29 @@ export const CalendarColumn: FC<{
       if (post && !item.interval && isQueuedPost(post)) {
         const unit =
           display === 'week' ? 'hour' : display === 'day' ? 'minute' : 'day';
+        // dropped back where it was
+        if (postList.some((p) => p.id === post.id)) return;
         const result = await queueMove(
           post.id,
           getDate.startOf(unit),
           getDate.endOf(unit)
         );
         if (result !== 'custom' && result !== 'no-slot') return;
+        // it only moves by itself: say so when that doubles up the channel
+        if (postList.some((p) => p.integration?.id === post.integration?.id)) {
+          toaster.show(
+            result === 'custom'
+              ? t(
+                  'queue_move_alone_custom',
+                  "Moved on its own: this post wasn't at one of its channel's queue times"
+                )
+              : t(
+                  'queue_move_alone_no_slot',
+                  "Moved on its own: that isn't one of this channel's queue times"
+                ),
+            'warning'
+          );
+        }
       }
 
       let action: 'schedule' | 'update' = 'schedule';
@@ -974,7 +992,7 @@ export const CalendarColumn: FC<{
     collect: (monitor) => ({
       canDrop: isBeforeNow ? false : !!monitor.canDrop() && !!monitor.isOver(),
     }),
-  }), [posts, isBeforeNow]);
+  }), [posts, postList, isBeforeNow]);
 
   const addModal = useCallback(async () => {
     const set: any = !sets.length

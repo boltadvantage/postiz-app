@@ -21,6 +21,11 @@ describe('planMove', () => {
   it('down: the ones in between move up', () => {
     expect(result(planMove(slots, [a, b, c, d], 'a', hour(14)))).toEqual({ a: 14, b: 8, c: 10 });
   });
+  it('takes the earlier time when the window runs on past its own (list view)', () => {
+    const restOfDay = { from: t(8), to: t(0, 6) };
+    expect(result(planMove(slots, [a, b, c], 'b', restOfDay))).toEqual({ b: 8, a: 10 });
+    expect(result(planMove(slots, [a, b, c], 'a', { from: t(14), to: t(0, 6) }))).toEqual({ a: 14, b: 8, c: 10 });
+  });
   it('an open time absorbs the shift', () => {
     expect(result(planMove(slots, [a, c, d], 'd', hour(8)))).toEqual({ d: 8, a: 10 });
   });

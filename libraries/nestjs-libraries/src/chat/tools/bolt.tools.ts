@@ -474,6 +474,35 @@ This reschedules other posts, so tell the user and get their confirmation first.
 }
 
 @Injectable()
+export class BoltQueueLineUpTool implements AgentToolInterface {
+  constructor(private _api: BoltApiService) {}
+  name = 'boltQueueLineUpTool';
+  optionalOnSelfHosted = true;
+  run() {
+    return createTool({
+      id: 'boltQueueLineUpTool',
+      mcp: write('Line Up Posts with the Queue Times', false),
+      description: `
+Queued posts follow their channel's queue times by themselves. This brings in scheduled posts that aren't part of the queue (at a time of their own, or left at old queue times): all of them fill the coming queue times in order.
+Without "apply" it only previews: "outside" lists the scheduled posts that aren't on a queue time, "moves" is every post that would change (queued posts can shift too). By default all of the outside posts are included, except those on a day off.
+Some outside posts may have been scheduled for that exact time on purpose, and nothing marks which. Always show the user the preview, ask which posts to leave alone, then call it again with the "ids" to include and "apply": true.
+`,
+      inputSchema: z.object({
+        integrationId: z.string(),
+        ids: z.array(z.string()).optional().describe('Which of the outside posts to line up'),
+        apply: z.boolean().optional().describe('true moves the posts; omit to preview'),
+      }),
+      outputSchema,
+      execute: async (input, context) =>
+        run(async () => {
+          if (input.apply && !input.ids) throw new Error('Preview first, then send the ids to line up');
+          return this._api.queueLineUp(orgId(input, context), input.integrationId, input.ids, !!input.apply);
+        }),
+    });
+  }
+}
+
+@Injectable()
 export class BoltQueueUpdateTool implements AgentToolInterface {
   constructor(private _api: BoltApiService) {}
   name = 'boltQueueUpdateTool';
@@ -488,6 +517,7 @@ Change one channel's posting queue. Only the fields you pass change.
 - slots: the exact weekly times, [{"day": 1, "minute": 540}] = Monday 9:00 AM in timeZone (replaces all times).
 - daysOff: dates with no queue posting, ["2026-12-25"] (replaces the list).
 - autoAdjust: re-pick best times every Sunday morning.
+When the times, timezone or days off change, the channel's queued posts move to the new times in order ("queuedPostsMoved"); posts scheduled at a time of their own stay.
 - paused: pause just this channel's queue (to stop ALL posting use boltPostingPauseTool).
 Show the user what will change and get their confirmation first.
 `,
@@ -803,6 +833,7 @@ export const boltTools = [
   BoltQueueTool,
   BoltQueueFrontTool,
   BoltQueueMoveTool,
+  BoltQueueLineUpTool,
   BoltQueueUpdateTool,
   BoltPostingPauseTool,
   BoltAnalyticsTool,

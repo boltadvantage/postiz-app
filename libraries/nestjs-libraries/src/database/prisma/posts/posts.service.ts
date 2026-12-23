@@ -1149,6 +1149,12 @@ export class PostsService {
     orgId: string,
     state: State
   ) {
+    // Bolt Advantage: every (re)schedule passes here, so this is where a post
+    // joins or leaves its channel's queue
+    try {
+      await this._queueService.mark(orgId, postId);
+    } catch (err) {}
+
     try {
       const workflows = this._temporalService.client
         .getRawClient()
@@ -1966,6 +1972,46 @@ export class PostsService {
         date: ('to' in plan && plan.to?.toISOString()) || null,
         moved: plan.moves.map((m) => ({ id: m.id, from: m.from.toISOString(), to: m.to.toISOString() })),
       };
+    });
+  }
+
+  /**
+   * Bolt Advantage: change a channel's queue (its times, timezone or days off)
+   * and move its queued posts to the new times, in order. Posts scheduled at a
+   * time of their own stay.
+   */
+  async boltChangeQueue<T>(orgId: string, integrationId: string, change: () => Promise<T>) {
+    return serialize(integrationId, async () => {
+      const now = new Date();
+      const before = await this._queueService.beforeChange(orgId, integrationId, now);
+      const result = await change();
+      const moves = await this._queueService.refillPlan(orgId, integrationId, before, now);
+      for (const m of moves) {
+        await this.changeDate(orgId, m.id, m.to.toISOString(), 'update');
+      }
+      return { result, moved: moves.length };
+    });
+  }
+
+  /**
+   * Bolt Advantage: put a channel's posts back on its queue times after the
+   * times changed. `expected` is the preview the user agreed to: if the queue
+   * changed since, nothing moves.
+   */
+  async boltQueueLineUp(orgId: string, integrationId: string, include?: string[], expected?: { id: string; to: string }[]) {
+    return serialize(integrationId, async () => {
+      const plan = await this._queueService.lineUpPlan(orgId, integrationId, include);
+      if (!plan) throw new BadRequestException('This channel has no active queue times');
+      if (plan.noRoom) throw new BadRequestException('There are not enough queue times for these posts');
+      const key = (moves: { id: string; to: Date | string }[]) =>
+        moves.map((m) => `${m.id}@${new Date(m.to).getTime()}`).sort().join();
+      if (expected && key(expected) !== key(plan.moves)) {
+        throw new BadRequestException('The queue changed since this preview. Check the new times and try again.');
+      }
+      for (const m of plan.moves) {
+        await this.changeDate(orgId, m.id, m.to.toISOString(), 'update');
+      }
+      return { moved: plan.moves.map((m) => ({ id: m.id, from: m.from.toISOString(), to: m.to.toISOString() })) };
     });
   }
 

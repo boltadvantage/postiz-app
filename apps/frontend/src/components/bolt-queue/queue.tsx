@@ -11,6 +11,7 @@ import { useToaster } from '@gitroom/react/toaster/toaster';
 import { useT } from '@gitroom/react/translation/get.transation.service.client';
 import { LoadingComponent } from '@gitroom/frontend/components/layout/loading';
 import { DayPick, fillDayTimes } from '@gitroom/nestjs-libraries/bolt-queue/slots';
+import { LineUp } from '@gitroom/frontend/components/bolt-queue/line.up';
 import { ChannelAvatar } from '@gitroom/frontend/components/bolt-shared/channel.avatar';
 
 type Slot = { day: number; minute: number; source?: 'data' | 'filler' };
@@ -177,7 +178,11 @@ const Editor: FC<{ row: QueueRow; onSaved: () => void }> = ({ row, onSaved }) =>
       toaster.show((await res.json().catch(() => ({})))?.message || t('could_not_save', 'Could not save'), 'warning');
       return;
     }
-    toaster.show(t('queue_saved', 'Queue saved'), 'success');
+    const moved = (await res.json().catch(() => ({})))?.moved || 0;
+    toaster.show(
+      moved ? t('queue_saved_moved', 'Queue saved. Queued posts moved to the new times: {{n}}', { n: moved }) : t('queue_saved', 'Queue saved'),
+      'success'
+    );
     onSaved();
   };
 
@@ -199,7 +204,7 @@ const Editor: FC<{ row: QueueRow; onSaved: () => void }> = ({ row, onSaved }) =>
     }
     setSlots(body.slots || []);
     setPerDay(body.perDay || perDay);
-    toaster.show(t('picked_best_times', 'Picked the best times for each day'), 'success');
+    toaster.show(t('picked_best_times_follow', 'Picked the best times for each day. Queued posts moved with them.'), 'success');
     onSaved();
   };
 
@@ -222,7 +227,7 @@ const Editor: FC<{ row: QueueRow; onSaved: () => void }> = ({ row, onSaved }) =>
             ))}
           </select>
         </label>
-        <label className="flex items-center gap-[6px] cursor-pointer select-none" title={t('auto_adjust_hint', 'Every Sunday at 5 AM, re-pick each day’s best times for your counts. Scheduled posts keep their times.')}>
+        <label className="flex items-center gap-[6px] cursor-pointer select-none" title={t('auto_adjust_hint', 'Every Sunday at 5 AM, re-pick each day’s best times for your counts. Queued posts move to the new times; posts scheduled at their own time stay.')}>
           <input type="checkbox" checked={autoAdjust} onChange={(e) => setAutoAdjust(e.target.checked)} />
           {t('keep_times_updated', 'Keep times updated every Sunday')}
           {original?.lastAdjustedAt && (
@@ -407,7 +412,7 @@ const Week: FC<{ row: QueueRow; onChanged: () => void }> = ({ row, onChanged }) 
           <div key={day.key} className="flex flex-col gap-[4px]">
             <div className="flex items-center gap-[8px] text-[13px]">
               <span className={clsx('font-[500]', off && 'line-through text-textItemBlur')}>{day.title}</span>
-              <label className="ms-auto flex items-center gap-[4px] text-[11px] text-textItemBlur cursor-pointer" title={t('day_off_hint', 'Skip queue times this day. Posts you schedule directly still go out.')}>
+              <label className="ms-auto flex items-center gap-[4px] text-[11px] text-textItemBlur cursor-pointer" title={t('day_off_hint', 'Skip queue times this day. Queued posts move to the next times; posts you schedule directly still go out.')}>
                 <input type="checkbox" checked={off} onChange={() => toggleDay(day.key)} />
                 {t('day_off', 'Day off')}
               </label>
@@ -536,6 +541,8 @@ export const Queue = () => {
   const get = useCallback(async (url: string) => (await fetch(url)).json(), []);
   const { data, mutate } = useSWR<QueueRow[]>('/queue', get, { revalidateOnFocus: false });
   const [selected, setSelected] = useState('');
+  // the channel whose times were just changed: show what that leaves behind
+  const [justSaved, setJustSaved] = useState('');
   const row = data?.find((r) => r.integration.id === selected) || data?.[0];
 
   if (!data) {
@@ -583,7 +590,14 @@ export const Queue = () => {
       </div>
       <div className="grid grid-cols-[1fr_340px] mobile:grid-cols-1 gap-[16px] items-start">
         <div className="rounded-[8px] bg-newTableHeader/40 p-[16px]">
-          <Editor key={row.integration.id} row={row} onSaved={() => mutate()} />
+          <Editor
+            key={row.integration.id}
+            row={row}
+            onSaved={() => {
+              setJustSaved(row.integration.id);
+              mutate();
+            }}
+          />
         </div>
         <div className="rounded-[8px] bg-newTableHeader p-[16px] flex flex-col gap-[10px]">
           <div className="text-[15px]">{t('this_week', 'This week')}</div>
@@ -593,6 +607,13 @@ export const Queue = () => {
               <span className="text-[#A98BF0]">{dayjs(row.next).format('ddd MMM D, h:mm A')}</span>
             </div>
           )}
+          <LineUp
+            key={`line-up-${row.integration.id}`}
+            integrationId={row.integration.id}
+            version={JSON.stringify([row.queue, row.week.map((w) => [w.at, w.post?.id])])}
+            open={justSaved === row.integration.id}
+            onChanged={() => mutate()}
+          />
           <Week row={row} onChanged={() => mutate()} />
         </div>
       </div>
