@@ -13,6 +13,8 @@ export const IG_POST_DAYS = 30;
 const POSTS = 25;
 const COMMENTS_PER_POST = 50;
 const TAGS = 25;
+// extra pages for a very busy post in one check
+const MORE_PAGES = 10;
 
 export type IncomingInstagram = {
   id: string;
@@ -110,7 +112,7 @@ export class InstagramInbox {
     return body;
   }
 
-  /** New comments on the account's posts from the last IG_POST_DAYS days, in one request. */
+  /** New comments on the account's posts from the last IG_POST_DAYS days, in one request (plus more for posts with over COMMENTS_PER_POST new ones). */
   async comments(since: Date, self: { id: string; username?: string }) {
     const comment = 'id,text,timestamp,username,from{id,username}';
     const fields = `id,caption,permalink,timestamp,comments.limit(${COMMENTS_PER_POST}){${comment},replies.limit(${COMMENTS_PER_POST}){${comment}}}`;
@@ -118,6 +120,18 @@ export class InstagramInbox {
     // a post older than the window won't be looked at; the list is newest first
     const cutoff = Date.now() - IG_POST_DAYS * 86400_000;
     res.data = (res.data || []).filter((p: any) => Date.parse(p.timestamp) >= cutoff);
+    for (const post of res.data) {
+      // newest first: keep going while the last one read is still new
+      let last: any = post.comments;
+      for (let page = 0; page < MORE_PAGES; page++) {
+        const cursor: string | undefined = last?.paging?.next && last.paging.cursors?.after;
+        const oldest = Date.parse(last?.data?.[last.data.length - 1]?.timestamp);
+        if (!cursor || !(oldest > since.getTime())) break;
+        const nested = `${comment},replies.limit(${COMMENTS_PER_POST}){${comment}}`;
+        last = await this.call(`${post.id}/comments?fields=${encodeURIComponent(nested)}&limit=${COMMENTS_PER_POST}&after=${encodeURIComponent(cursor)}`);
+        post.comments.data.push(...(last?.data || []));
+      }
+    }
     return parseComments(res, self, since);
   }
 

@@ -238,7 +238,7 @@ export const Messages: FC<{
             <LoadingComponent />
           ) : !data?.conversations.length ? (
             <div className="text-[13px] text-textItemBlur p-[16px] text-center">
-              {search || tag || channels.length ? t('inbox_nothing_matches', 'Nothing matches these filters.') : t('dm_empty', 'No messages yet. New ones show up within about 10 minutes.')}
+              {search || tag || channels.length ? t('inbox_nothing_matches', 'Nothing matches these filters.') : t('dm_empty', 'No messages yet. New ones show up within about 10 minutes, or an hour for Facebook and Instagram.')}
             </div>
           ) : (
             <>

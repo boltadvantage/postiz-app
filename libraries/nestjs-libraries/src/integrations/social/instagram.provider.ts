@@ -33,6 +33,20 @@ import { Tool } from '@gitroom/nestjs-libraries/integrations/tool.decorator';
 import { DashboardFunction } from '@gitroom/nestjs-libraries/integrations/dashboard.function.decorator';
 import { hasExtension } from '@gitroom/helpers/utils/has.extension';
 import { fitForInstagram } from '@gitroom/nestjs-libraries/bolt-media/instagram.fit';
+import {
+  isMetaLimit,
+  META_FULL,
+  META_LIMIT_MESSAGE,
+  noteMetaUsage,
+} from '@gitroom/nestjs-libraries/bolt-meta/usage';
+
+// Bolt Advantage: Meta refused the call because the app made too many this hour
+const hitMetaLimit = (err: unknown) =>
+  err instanceof BadBody && err.message === META_LIMIT_MESSAGE;
+// under checkPostStatus' 2-minute activity limit
+const META_LIMIT_WAIT = 75000;
+// within postSocialPending's 30-minute activity limit
+const META_LIMIT_CREATE_TRIES = 15;
 
 @Rules(
   [
@@ -477,6 +491,11 @@ export class InstagramProvider
         type: 'bad-body' as const,
         value: 'Collaborators are not allowed for carousel',
       };
+    }
+
+    // Bolt Advantage: last, so Instagram's own reasons above win
+    if (isMetaLimit(body)) {
+      return { type: 'bad-body' as const, value: META_LIMIT_MESSAGE };
     }
 
     return undefined;
@@ -984,6 +1003,7 @@ export class InstagramProvider
         // to create it again; nothing is published yet, so a new one is safe
         // (not a 'retry' in handleErrors: that would also resend media_publish)
         let photoId = '';
+        let limited = 0;
         for (let attempt = 0; attempt < 3; attempt++) {
           try {
             ({ id: photoId } = await (
@@ -996,6 +1016,13 @@ export class InstagramProvider
             ).json());
             break;
           } catch (err) {
+            // Bolt Advantage: nothing was created, wait for Meta's limit to ease
+            if (hitMetaLimit(err) && ++limited < META_LIMIT_CREATE_TRIES) {
+              await noteMetaUsage(META_FULL);
+              await timer(META_LIMIT_WAIT);
+              attempt--;
+              continue;
+            }
             if (
               attempt === 2 ||
               !(err instanceof BadBody) ||
@@ -1044,7 +1071,35 @@ export class InstagramProvider
     ];
   }
 
+  private async waitOutMetaLimit(
+    pendingData: any,
+    func: () => Promise<PendingCheckResponse>
+  ): Promise<PendingCheckResponse> {
+    try {
+      return await func();
+    } catch (err) {
+      if (!hitMetaLimit(err)) {
+        throw err;
+      }
+      await noteMetaUsage(META_FULL);
+      await timer(META_LIMIT_WAIT);
+      return { status: 'pending', pendingData };
+    }
+  }
+
+  // Bolt Advantage: a check refused by Meta's hourly limit says nothing about
+  // the post, so the workflow keeps checking instead of failing it
   override async checkPostStatus(
+    token: string,
+    pendingData: any,
+    integration: Integration
+  ): Promise<PendingCheckResponse> {
+    return this.waitOutMetaLimit(pendingData, () =>
+      this.igCheckPostStatus(token, pendingData, integration)
+    );
+  }
+
+  private async igCheckPostStatus(
     token: string,
     pendingData: {
       type: string;
@@ -1113,7 +1168,19 @@ export class InstagramProvider
     return { status: 'ready', pendingData };
   }
 
+  // Bolt Advantage: refused by Meta's hourly limit = not published. Checked
+  // again first (it stops there if the post did go live), then published
   override async finalizePost(
+    token: string,
+    pendingData: any,
+    integration: Integration
+  ): Promise<PendingCheckResponse> {
+    return this.waitOutMetaLimit(pendingData, () =>
+      this.igFinalizePost(token, pendingData, integration)
+    );
+  }
+
+  private async igFinalizePost(
     token: string,
     pendingData: {
       type: string;

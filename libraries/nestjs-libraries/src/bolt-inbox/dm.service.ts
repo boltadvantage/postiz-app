@@ -6,6 +6,7 @@ import { Integration } from '@prisma/client';
 import dayjs from 'dayjs';
 import { PrismaService } from '@gitroom/nestjs-libraries/database/prisma/prisma.service';
 import { ioRedis } from '@gitroom/nestjs-libraries/redis/redis.service';
+import { isMeta, metaInboxWait } from '@gitroom/nestjs-libraries/bolt-meta/usage';
 import { isLocked, withLock } from '@gitroom/nestjs-libraries/redis/bolt.lock';
 import { INBOX_PROVIDERS, InboxService } from '@gitroom/nestjs-libraries/bolt-inbox/inbox.service';
 import { NostrInbox, secretKeyFromHex } from '@gitroom/nestjs-libraries/bolt-inbox/nostr.inbox';
@@ -67,6 +68,8 @@ export class DmService {
       for (const integration of integrations) {
         try {
           if (await isOff(integration)) continue;
+          // hourly, and not when Meta's allowance runs low: posts need it more
+          if (!force && isMeta(integration.providerIdentifier) && (await metaInboxWait(integration.providerIdentifier, (await this._inbox.cursor(dmCursorId(integration.id)))?.lastRunAt))) continue;
           if (integration.providerIdentifier === 'nostr') await this.syncNostr(integration);
           if (integration.providerIdentifier === 'x') await this.syncX(integration, force);
           if (integration.providerIdentifier === 'facebook' || integration.providerIdentifier === 'instagram') await this.syncMeta(integration);
@@ -198,7 +201,7 @@ export class DmService {
     }
   }
 
-  /** Facebook Page and Instagram messages: free, so checked every pass. */
+  /** Facebook Page and Instagram messages: free, but they count toward Meta's hourly limit, so checked hourly. */
   private async syncMeta(integration: Integration) {
     const cursorId = dmCursorId(integration.id);
     const state = await this._inbox.cursor(cursorId);

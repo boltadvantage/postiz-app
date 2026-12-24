@@ -10,7 +10,9 @@ const GRAPH = `https://graph.facebook.com/${META_GRAPH_API_VERSION}`;
 /** How far back to look for posts that may have new comments. */
 export const FB_POST_DAYS = 30;
 const POSTS = 25;
-const COMMENTS_PER_POST = 50;
+const COMMENTS_PER_PAGE = 100;
+// a very busy post in one check; anything past this is dropped
+const COMMENT_PAGES = 10;
 
 export type IncomingFacebook = {
   id: string;
@@ -114,10 +116,19 @@ export class FacebookInbox {
     const commentFields = 'id,message,created_time,permalink_url,attachment{type},from{id,name},message_tags,parent{id,message,from{id}}';
     const after = Math.floor(since.getTime() / 1000) - 60;
     for (const post of active) {
-      const res = await this.call(
-        `${post.id}/comments?filter=stream&order=reverse_chronological&limit=${COMMENTS_PER_POST}&since=${after}&fields=${encodeURIComponent(commentFields)}`
-      );
-      post.comments = { data: res?.data || [] };
+      const data: any[] = [];
+      let next = '';
+      for (let page = 0; page < COMMENT_PAGES; page++) {
+        const res: any = await this.call(
+          `${post.id}/comments?filter=stream&order=reverse_chronological&limit=${COMMENTS_PER_PAGE}&since=${after}&fields=${encodeURIComponent(commentFields)}${next}`
+        );
+        data.push(...(res?.data || []));
+        const cursor: string | undefined = res?.paging?.next && res.paging.cursors?.after;
+        const oldest = Date.parse(res?.data?.[res.data.length - 1]?.created_time);
+        if (!cursor || !(oldest > since.getTime())) break;
+        next = `&after=${encodeURIComponent(cursor)}`;
+      }
+      post.comments = { data };
     }
     return parseFeed({ data: active }, this.pageId, since);
   }

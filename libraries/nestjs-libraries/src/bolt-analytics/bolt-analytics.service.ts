@@ -7,6 +7,7 @@ import { IntegrationManager } from '@gitroom/nestjs-libraries/integrations/integ
 import { RefreshIntegrationService } from '@gitroom/nestjs-libraries/integrations/refresh.integration.service';
 import { stripHtmlValidation } from '@gitroom/helpers/utils/strip.html.validation';
 import { ioRedis } from '@gitroom/nestjs-libraries/redis/redis.service';
+import { metaShouldWait, META_FULL, META_STATS_MAX } from '@gitroom/nestjs-libraries/bolt-meta/usage';
 import { isLocked, withLock } from '@gitroom/nestjs-libraries/redis/bolt.lock';
 import { fromAnalyticsData, MetricMap, summarize } from '@gitroom/nestjs-libraries/bolt-analytics/metrics';
 import { BACKFILL_DAYS, STOP_AFTER_DAYS, byPriority, dayKey, isDue } from '@gitroom/nestjs-libraries/bolt-analytics/schedule';
@@ -64,6 +65,8 @@ export class BoltAnalyticsService {
           ...(organizationId ? { organizationId } : {}),
         },
       });
+      // Meta channels stop when Meta's hourly limit runs low, so none is always last
+      integrations.sort(() => Math.random() - 0.5);
       for (const integration of integrations) {
         try {
           // a Sync started from History (one workspace) also refreshes X; the 6-hour pass leaves X to its schedule
@@ -310,8 +313,12 @@ export class BoltAnalyticsService {
           return; // e.g. personal LinkedIn: the API offers no per-post stats
         }
         for (const d of due.slice(0, PER_POST_CALL_LIMIT)) {
+          // leave room for posts to go out; the rest stay due for the next pass
+          if (await metaShouldWait(integration.providerIdentifier, META_STATS_MAX)) return;
           try {
             const data = await provider.postAnalytics(integration.internalId, token, d.externalId, STOP_AFTER_DAYS);
+            // a refused read comes back empty: don't save it over real numbers
+            if (await metaShouldWait(integration.providerIdentifier, META_FULL)) return;
             await this.save(d.id, fromAnalyticsData(data));
           } catch (err: any) {
             this._logger.warn(`${integration.providerIdentifier} post ${d.externalId}: ${err?.message || err}`);
@@ -333,6 +340,9 @@ export class BoltAnalyticsService {
     });
     if (existing && existing.followers != null) {
       return;
+    }
+    if (await metaShouldWait(integration.providerIdentifier, META_STATS_MAX)) {
+      return; // a later pass fills the day
     }
 
     let metrics: MetricMap = existing ? JSON.parse(existing.metrics || '{}') : {};

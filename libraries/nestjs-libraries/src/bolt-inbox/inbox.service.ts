@@ -9,6 +9,7 @@ import { PrismaService } from '@gitroom/nestjs-libraries/database/prisma/prisma.
 import { RefreshIntegrationService } from '@gitroom/nestjs-libraries/integrations/refresh.integration.service';
 import { AuthService } from '@gitroom/helpers/auth/auth.service';
 import { ioRedis } from '@gitroom/nestjs-libraries/redis/redis.service';
+import { isMeta, metaInboxWait } from '@gitroom/nestjs-libraries/bolt-meta/usage';
 import { isLocked, withLock } from '@gitroom/nestjs-libraries/redis/bolt.lock';
 import { buildLike, buildQuote, buildReply, buildRepost, InboxKind, NostrInbox } from '@gitroom/nestjs-libraries/bolt-inbox/nostr.inbox';
 import { XInbox } from '@gitroom/nestjs-libraries/bolt-inbox/x.inbox';
@@ -126,6 +127,8 @@ export class InboxService {
       for (const integration of integrations) {
         try {
           if (await isOff(integration)) continue;
+          // hourly, and not when Meta's allowance runs low: posts need it more
+          if (!force && isMeta(integration.providerIdentifier) && (await metaInboxWait(integration.providerIdentifier, (await this.cursor(integration.id))?.lastRunAt))) continue;
           if (integration.providerIdentifier === 'nostr') await this.syncNostr(integration);
           if (integration.providerIdentifier === 'x') await this.syncX(integration, force);
           if (integration.providerIdentifier === 'facebook') await this.syncFacebook(integration);
@@ -665,7 +668,7 @@ export class InboxService {
       await fb.subscribe();
       await this.saveCursor(id, { cursor: 'ok', error: null });
     } catch (err: any) {
-      // comments still arrive every 10 minutes without it, just unnamed
+      // comments still arrive every hour without it, just unnamed
       await this.saveCursor(id, { cursor: null, error: clip(err?.message || String(err), 500) });
     }
   }

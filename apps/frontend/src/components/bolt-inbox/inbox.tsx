@@ -758,7 +758,7 @@ export const Inbox = () => {
           <LoadingComponent />
         ) : !data?.items.length ? (
           <div className="text-[14px] text-textItemBlur py-[24px] text-center">
-            {search || tag || kinds.length || activeChannels.length || hideUnnamed || toUsOnly || flaggedOnly ? t('inbox_nothing_matches', 'Nothing matches these filters.') : t('inbox_empty', 'Nothing here yet. New mentions show up within about 10 minutes.')}
+            {search || tag || kinds.length || activeChannels.length || hideUnnamed || toUsOnly || flaggedOnly ? t('inbox_nothing_matches', 'Nothing matches these filters.') : t('inbox_empty', 'Nothing here yet. New mentions show up within about 10 minutes, or an hour for Facebook and Instagram.')}
           </div>
         ) : (
           <>
