@@ -26,6 +26,8 @@ export class BoltInboxActivity {
   @ActivityMethod()
   async syncBoltInbox() {
     boltWorkerBeat();
+    // bulk hides and deletes that were paused (or cut off by a restart)
+    await this._inbox.runModeration(5 * 60_000).catch(() => undefined);
     await this._inbox.syncAll();
     await this._dms.syncAll();
     await this._follows.syncAll();

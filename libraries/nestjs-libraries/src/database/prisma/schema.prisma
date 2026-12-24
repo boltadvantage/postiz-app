@@ -388,9 +388,14 @@ model InboxItem {
   repostedAt       DateTime?
   quotedAt         DateTime?
   likedAt          DateTime?
+  /// waiting to be hidden or deleted on the network ("hide" | "delete"); out of the lists meanwhile
+  moderate         String?
+  /// why the last bulk hide or delete of it failed
+  moderateError    String?
   createdAt        DateTime  @default(now())
 
   @@unique([integrationId, externalId])
+  @@index([moderate])
   @@index([organizationId, publishedAt])
   @@index([organizationId, authorId])
 }

@@ -216,6 +216,44 @@ Show the user which comments and which action, and get their confirmation before
 }
 
 @Injectable()
+export class BoltInboxModerateManyTool implements AgentToolInterface {
+  constructor(private _api: BoltApiService) {}
+  name = 'boltInboxModerateManyTool';
+  optionalOnSelfHosted = true;
+  run() {
+    return createTool({
+      id: 'boltInboxModerateManyTool',
+      mcp: write('Hide / Delete Many Facebook or Instagram Comments', true),
+      description: `
+Hide or delete many comments on Facebook and Instagram themselves (not only in the inbox): either "ids" from boltInboxListTool, or "matching": true for everything the filters match on every page (same filters as boltInboxListTool; check its "total" first).
+It runs in the background, one call to Meta per comment, and pauses when Meta's hourly limit runs low, so a big batch can take hours. boltInboxListTool's "moderating" says how many are left; a comment that couldn't be done comes back to the inbox with "moderateError". X, Nostr and Instagram tags are skipped.
+"hide" can be undone on the network; "delete" cannot. "cancel" stops: comments still waiting go back to the inbox.
+For hide and delete, tell the user which comments (or how many) and which action, and get their confirmation before calling this.
+`,
+      inputSchema: z.object({
+        action: z.enum(['hide', 'delete', 'cancel']),
+        ids: z.array(z.string()).max(500).optional().describe('Inbox item ids'),
+        matching: z.boolean().optional().describe('true: everything the filters below match, instead of ids'),
+        status: z.enum(['unread', 'open', 'archived', 'all']).optional().describe('Default open'),
+        channels: z.array(z.string()).optional().describe('Channel (integration) ids'),
+        kinds: z.array(z.enum(['mention', 'reply', 'quote'])).optional(),
+        tag: z.string().optional(),
+        q: z.string().optional().describe('Text search'),
+        showMuted: z.boolean().optional(),
+        hideUnnamed: z.boolean().optional().describe('Leave out Facebook comments whose writer is not known yet'),
+        toUsOnly: z.boolean().optional().describe('Only items aimed at the user (alert-word items still count)'),
+        flaggedOnly: z.boolean().optional().describe('Only items flagged for an alert word'),
+      }),
+      outputSchema,
+      execute: async (input, context) =>
+        run(async () =>
+          input.action === 'cancel' ? this._api.cancelModeration(orgId(input, context)) : this._api.moderateMany(orgId(input, context), input)
+        ),
+    });
+  }
+}
+
+@Injectable()
 export class BoltInboxMarkTool implements AgentToolInterface {
   constructor(private _api: BoltApiService) {}
   name = 'boltInboxMarkTool';
@@ -255,7 +293,7 @@ export class BoltInboxMarkMatchingTool implements AgentToolInterface {
       id: 'boltInboxMarkMatchingTool',
       mcp: write('Mark / Archive / Delete Everything Matching Inbox Filters', true),
       description: `
-"Select everything" for the inbox: mark read or unread, archive, unarchive, unflag (take off the alert-word flag), or delete every inbox item that matches the filters, on all pages at once (not only the 50 boltInboxListTool returns). Use the same filters as boltInboxListTool and check its "total" first so you know how many will change. With no filters it covers the whole open inbox, so only do that when the user clearly asked. Delete only removes items from the user's inbox, nothing on the social network, and cannot be undone.
+"Select everything" for the inbox: mark read or unread, archive, unarchive, unflag (take off the alert-word flag), or delete every inbox item that matches the filters, on all pages at once (not only the 50 boltInboxListTool returns). Use the same filters as boltInboxListTool and check its "total" first so you know how many will change. With no filters it covers the whole open inbox, so only do that when the user clearly asked. Delete only removes items from the user's inbox, nothing on the social network, and cannot be undone; to delete comments on Facebook or Instagram use boltInboxModerateManyTool.
 `,
       inputSchema: z.object({
         action: z.enum(['read', 'unread', 'archive', 'unarchive', 'unflag', 'delete']),
@@ -824,6 +862,7 @@ export const boltTools = [
   BoltInboxListTool,
   BoltInboxRespondTool,
   BoltInboxModerateTool,
+  BoltInboxModerateManyTool,
   BoltInboxMarkTool,
   BoltInboxMarkMatchingTool,
   BoltFollowsListTool,

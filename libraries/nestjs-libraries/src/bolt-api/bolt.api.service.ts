@@ -4,7 +4,7 @@
 import { Injectable } from '@nestjs/common';
 import { NotesService } from '@gitroom/nestjs-libraries/bolt-notes/notes.service';
 import { TagsService } from '@gitroom/nestjs-libraries/bolt-tags/tags.service';
-import { INBOX_ACTIONS, InboxService, MARK_ACTIONS, MODERATE_ACTIONS } from '@gitroom/nestjs-libraries/bolt-inbox/inbox.service';
+import { BULK_MODERATE_ACTIONS, INBOX_ACTIONS, InboxService, MARK_ACTIONS, MODERATE_ACTIONS } from '@gitroom/nestjs-libraries/bolt-inbox/inbox.service';
 import { DmService } from '@gitroom/nestjs-libraries/bolt-inbox/dm.service';
 import { FollowsService } from '@gitroom/nestjs-libraries/bolt-inbox/follows.service';
 import { CompetitorsService } from '@gitroom/nestjs-libraries/bolt-competitors/competitors.service';
@@ -38,6 +38,8 @@ export const UNTRUSTED_NOTE =
 
 const person = (p: any) =>
   p ? { id: p.id, platform: p.platform, name: p.name, handle: p.handle, tags: p.tags || [], muted: !!p.muted, note: p.note || null } : null;
+
+type InboxFilterInput = { status?: string; channels?: string[]; kinds?: string[]; tag?: string; q?: string; showMuted?: boolean; hideUnnamed?: boolean; toUsOnly?: boolean; flaggedOnly?: boolean };
 
 @Injectable()
 export class BoltApiService {
@@ -147,6 +149,8 @@ export class BoltApiService {
       total: r.total,
       pages: r.pages,
       unread: counts.unread,
+      // comments still waiting for a bulk hide or delete (left out of the items)
+      moderating: counts.moderating,
       items: r.items.map((i: any) => ({
         id: i.id,
         integrationId: i.integrationId,
@@ -165,6 +169,7 @@ export class BoltApiService {
         // false: answers another commenter, not the client; null: not known yet
         toUs: i.toUs ?? null,
         alertWords: i.alertWords ? String(i.alertWords).split(',') : [],
+        moderateError: i.moderateError || null,
         person: person(i.person),
       })),
     };
@@ -189,22 +194,34 @@ export class BoltApiService {
     action: string
   ) {
     if (![...MARK_ACTIONS, 'delete'].includes(action)) throw new Error('action must be read, unread, archive, unarchive, unflag or delete');
-    return this._inbox.markMatching(
-      orgId,
-      {
-        status: status(f.status),
-        integrationIds: f.channels?.length ? f.channels : undefined,
-        kinds: f.kinds?.filter((k) => KINDS.includes(k)) as any,
-        tag: f.tag || undefined,
-        q: f.q ? String(f.q).slice(0, 200) : undefined,
-        showMuted: !!f.showMuted,
-        hideUnnamed: !!f.hideUnnamed,
-        toUsOnly: !!f.toUsOnly,
-        flaggedOnly: !!f.flaggedOnly,
-        upTo: new Date(),
-      },
-      action as any
-    );
+    return this._inbox.markMatching(orgId, this.inboxFilters(f), action as any);
+  }
+
+  private inboxFilters(f: InboxFilterInput) {
+    return {
+      status: status(f.status),
+      integrationIds: f.channels?.length ? f.channels : undefined,
+      kinds: f.kinds?.filter((k) => KINDS.includes(k)) as any,
+      tag: f.tag || undefined,
+      q: f.q ? String(f.q).slice(0, 200) : undefined,
+      showMuted: !!f.showMuted,
+      hideUnnamed: !!f.hideUnnamed,
+      toUsOnly: !!f.toUsOnly,
+      flaggedOnly: !!f.flaggedOnly,
+      upTo: new Date(),
+    };
+  }
+
+  /** Hide or delete many comments on Facebook and Instagram, in the background: by ids, or everything matching the filters. */
+  moderateMany(orgId: string, input: { action?: string; ids?: string[]; matching?: boolean } & InboxFilterInput) {
+    if (!(BULK_MODERATE_ACTIONS as readonly string[]).includes(input.action || '')) throw new Error('action must be hide or delete');
+    // everything matching has to be asked for: a missing ids list must never mean "all"
+    if (input.matching !== true && !(Array.isArray(input.ids) && input.ids.length)) throw new Error('Send ids: [...], or matching: true with filters');
+    return this._inbox.moderateMany(orgId, input.matching === true ? { filters: this.inboxFilters(input) } : { ids: input.ids!.map(String) }, input.action as any);
+  }
+
+  cancelModeration(orgId: string) {
+    return this._inbox.cancelModeration(orgId);
   }
 
   markInbox(orgId: string, ids: string[], action: string) {

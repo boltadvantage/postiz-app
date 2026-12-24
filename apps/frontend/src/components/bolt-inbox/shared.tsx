@@ -307,6 +307,10 @@ export const SelectionBar: FC<{
   onAction: (action: 'read' | 'archive' | 'unarchive' | 'delete') => void;
   /** set when something selected carries an alert-word flag */
   onUnflag?: () => void;
+  /** set when Facebook or Instagram comments are selected: hide or delete them there */
+  onModerate?: (action: 'hide' | 'delete') => void;
+  /** "Facebook", "Instagram" or both, for the button labels */
+  moderateOn?: string;
   /** who the selected items are from, for tagging, muting or noting them all at once */
   people?: Person[];
   allTags?: string[];
@@ -317,7 +321,7 @@ export const SelectionBar: FC<{
   onAllMatching?: (on: boolean) => void;
   /** which page of the list this is, shown at the end of the bar */
   pager?: React.ReactNode;
-}> = ({ count, pageCount, archived, busy, onAll, onAction, onUnflag, people, allTags, onPeopleSaved, total, allMatching, onAllMatching, pager }) => {
+}> = ({ count, pageCount, archived, busy, onAll, onAction, onUnflag, onModerate, moderateOn, people, allTags, onPeopleSaved, total, allMatching, onAllMatching, pager }) => {
   const t = useT();
   const [bulk, setBulk] = useState(false);
   useEffect(() => {
@@ -365,12 +369,23 @@ export const SelectionBar: FC<{
             type="button"
             disabled={busy}
             onClick={() => {
-              if (window.confirm(t('confirm_delete_inbox', 'Delete {{n}} from the inbox? This only removes them here, not on the social network, and can’t be undone.', { n: allMatching ? total : count }))) onAction('delete');
+              if (window.confirm(t('confirm_delete_inbox', 'Remove {{n}} from the inbox? This only removes them here, not on the social network, and can’t be undone.', { n: allMatching ? total : count }))) onAction('delete');
             }}
-            className={`${btn} text-red-400`}
+            className={btn}
+            title={t('remove_from_inbox_hint', 'Clears them from this inbox only. They stay on the social network.')}
           >
-            {t('delete', 'Delete')}
+            {t('remove_from_inbox', 'Remove from inbox')}
           </button>
+          {onModerate && (
+            <>
+              <button type="button" disabled={busy} onClick={() => onModerate('hide')} className={btn}>
+                {t('hide_on', 'Hide on {{where}}', { where: moderateOn, interpolation: { escapeValue: false } })}
+              </button>
+              <button type="button" disabled={busy} onClick={() => onModerate('delete')} className={`${btn} text-red-400 !border-red-500/40`}>
+                {t('delete_on', 'Delete on {{where}}', { where: moderateOn, interpolation: { escapeValue: false } })}
+              </button>
+            </>
+          )}
           <button type="button" onClick={() => onAll(false)} className="px-[8px] h-[28px] underline">{t('clear', 'Clear')}</button>
         </>
       )}
