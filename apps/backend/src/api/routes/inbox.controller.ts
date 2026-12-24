@@ -3,7 +3,7 @@ import { Body, Controller, Get, HttpException, Param, Post, Put, Query } from '@
 import { ApiTags } from '@nestjs/swagger';
 import { Organization } from '@prisma/client';
 import { GetOrgFromRequest } from '@gitroom/nestjs-libraries/user/org.from.request';
-import { INBOX_ACTIONS, InboxFilters, InboxService, MARK_ACTIONS, MENTION_PROVIDERS, MODERATE_ACTIONS } from '@gitroom/nestjs-libraries/bolt-inbox/inbox.service';
+import { BULK_MODERATE_ACTIONS, INBOX_ACTIONS, InboxFilters, InboxService, MARK_ACTIONS, MENTION_PROVIDERS, MODERATE_ACTIONS } from '@gitroom/nestjs-libraries/bolt-inbox/inbox.service';
 import { DmService } from '@gitroom/nestjs-libraries/bolt-inbox/dm.service';
 import { inboxSwitches, setInboxSwitch } from '@gitroom/nestjs-libraries/bolt-inbox/switches';
 import { FollowsService } from '@gitroom/nestjs-libraries/bolt-inbox/follows.service';
@@ -90,6 +90,19 @@ export class InboxController {
     const action = body?.action;
     if (![...MARK_ACTIONS, 'delete'].includes(action || '')) throw new HttpException('Bad request', 400);
     return this._inbox.markMatching(org.id, filtersFrom(body || {}), action as any);
+  }
+
+  /** Hide or delete many comments on Facebook and Instagram: { action, ids } or { action, matching: true, ...filters }. */
+  @Post('/moderate')
+  moderateMany(@GetOrgFromRequest() org: Organization, @Body() body: Record<string, any>) {
+    const action = body?.action;
+    if (!(BULK_MODERATE_ACTIONS as readonly string[]).includes(action)) throw new HttpException('Bad request', 400);
+    return this._inbox.moderateMany(org.id, body.matching === true ? { filters: filtersFrom(body) } : { ids: this.ids(body) }, action);
+  }
+
+  @Post('/moderate-cancel')
+  cancelModeration(@GetOrgFromRequest() org: Organization) {
+    return this._inbox.cancelModeration(org.id);
   }
 
   @Get('/counts')

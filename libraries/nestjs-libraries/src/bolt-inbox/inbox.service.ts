@@ -9,7 +9,7 @@ import { PrismaService } from '@gitroom/nestjs-libraries/database/prisma/prisma.
 import { RefreshIntegrationService } from '@gitroom/nestjs-libraries/integrations/refresh.integration.service';
 import { AuthService } from '@gitroom/helpers/auth/auth.service';
 import { ioRedis } from '@gitroom/nestjs-libraries/redis/redis.service';
-import { isMeta, metaInboxWait } from '@gitroom/nestjs-libraries/bolt-meta/usage';
+import { isMeta, isMetaLimitText, metaInboxWait, metaShouldWait, META_FULL, META_MODERATE_MAX, noteMetaUsage } from '@gitroom/nestjs-libraries/bolt-meta/usage';
 import { isLocked, withLock } from '@gitroom/nestjs-libraries/redis/bolt.lock';
 import { buildLike, buildQuote, buildReply, buildRepost, InboxKind, NostrInbox } from '@gitroom/nestjs-libraries/bolt-inbox/nostr.inbox';
 import { XInbox } from '@gitroom/nestjs-libraries/bolt-inbox/x.inbox';
@@ -86,6 +86,13 @@ export const markData = (action: MarkAction, now = new Date()) =>
   }[action]);
 const FB_AUTHOR_KEY = (commentId: string) => `bolt:fb-author:${commentId}`;
 const FB_WEBHOOK_STATUS = 'fb-webhook-status';
+/** What can be done to many comments at once, in the background. */
+export const BULK_MODERATE_ACTIONS = ['hide', 'delete'] as const;
+export type BulkModerateAction = (typeof BULK_MODERATE_ACTIONS)[number];
+const MODERATE_LOCK = 'bolt-inbox:moderate';
+const MODERATE_RUN_MS = 10 * 60_000;
+/** Comments on our own Facebook and Instagram posts; tags and other networks can't be moderated. */
+const CAN_MODERATE = { OR: [{ platform: 'facebook' }, { platform: 'instagram', kind: { not: 'mention' } }] };
 export type ModerateAction = (typeof MODERATE_ACTIONS)[number];
 const ACTION_STAMP = { reply: 'repliedAt', repost: 'repostedAt', quote: 'quotedAt', like: 'likedAt' } as const;
 
@@ -499,6 +506,7 @@ export class InboxService {
     const status = f.status || 'open';
     const where: any = {
       organizationId,
+      moderate: null,
       ...(f.integrationIds?.length ? { integrationId: { in: f.integrationIds } } : {}),
       ...(f.kinds?.length ? { kind: { in: f.kinds } } : {}),
       ...(status === 'unread' ? { readAt: null, archivedAt: null } : status === 'open' ? { archivedAt: null } : status === 'archived' ? { archivedAt: { not: null } } : {}),
@@ -532,6 +540,7 @@ export class InboxService {
       by: ['integrationId'],
       where: {
         organizationId,
+        moderate: null,
         readAt: null,
         archivedAt: null,
         ...(muted.length ? { NOT: { AND: [{ OR: anyOf(muted) }, { alertWords: null }] } } : {}),
@@ -540,8 +549,9 @@ export class InboxService {
     });
     const byChannel = Object.fromEntries(rows.map((r) => [r.integrationId, r._count._all]));
     // flagged comments always show, a muted person's too
-    const flagged = await this._prisma.inboxItem.count({ where: { organizationId, archivedAt: null, alertWords: { not: null } } });
-    return { unread: rows.reduce((s, r) => s + r._count._all, 0), byChannel, flagged, problems: await this.problems(organizationId) };
+    const flagged = await this._prisma.inboxItem.count({ where: { organizationId, moderate: null, archivedAt: null, alertWords: { not: null } } });
+    const moderating = await this._prisma.inboxItem.count({ where: { organizationId, moderate: { not: null } } });
+    return { unread: rows.reduce((s, r) => s + r._count._all, 0), byChannel, flagged, moderating, problems: await this.problems(organizationId) };
   }
 
   /** Last fetch problem per Facebook channel (e.g. a permission Meta took away). */
@@ -766,10 +776,67 @@ export class InboxService {
       }
       await this._prisma.inboxItem.update({
         where: { id: item.id },
-        data: { readAt: item.readAt || stamp, archivedAt: stamp, raw: JSON.stringify({ ...raw, hidden: true }) },
+        data: { readAt: item.readAt || stamp, archivedAt: stamp, moderate: null, moderateError: null, raw: JSON.stringify({ ...raw, hidden: true }) },
       });
     }
     return { ok: true };
+  }
+
+  /**
+   * Hide or delete many comments on Facebook and Instagram. Meta counts every
+   * comment as a call, so they're set aside here (they leave the lists at once)
+   * and worked through in the background. Pass ids, or filters for everything
+   * the inbox shows with them.
+   */
+  async moderateMany(organizationId: string, what: { ids?: string[]; filters?: InboxFilters }, action: BulkModerateAction) {
+    let where: any;
+    if (what.filters) {
+      const people = await this._prisma.inboxPerson.findMany({ where: filterPeople(organizationId, what.filters) });
+      where = this.whereFor(organizationId, { ...what.filters, page: undefined }, people);
+    } else {
+      where = { organizationId, moderate: null, id: { in: (what.ids || []).slice(0, 500) } };
+    }
+    const total = await this._prisma.inboxItem.count({ where });
+    const r = await this._prisma.inboxItem.updateMany({ where: { AND: [where, CAN_MODERATE] }, data: { moderate: action, moderateError: null } });
+    if (r.count) this.runModeration().catch((err) => this._logger.warn(`moderate: ${err?.message || err}`));
+    return { queued: r.count, skipped: Math.max(0, total - r.count) };
+  }
+
+  /** Stop: comments still waiting go back to the lists. Those already done stay done. */
+  async cancelModeration(organizationId: string) {
+    const r = await this._prisma.inboxItem.updateMany({ where: { organizationId, moderate: { not: null } }, data: { moderate: null } });
+    return { cancelled: r.count };
+  }
+
+  /**
+   * Work through the waiting comments, one at a time. Stops when Meta's hourly
+   * allowance runs low or it can't be reached; the inbox's 10-minute pass (and a
+   * restart) picks up what's left.
+   */
+  async runModeration(maxMs = MODERATE_RUN_MS) {
+    return withLock(MODERATE_LOCK, async () => {
+      const until = Date.now() + maxMs;
+      let done = 0;
+      while (Date.now() < until) {
+        if (await metaShouldWait('facebook', META_MODERATE_MAX)) break;
+        const item = await this._prisma.inboxItem.findFirst({ where: { moderate: { not: null } }, orderBy: { publishedAt: 'desc' }, select: { id: true, organizationId: true, moderate: true } });
+        if (!item) break;
+        try {
+          await this.moderate(item.organizationId, item.id, item.moderate as BulkModerateAction);
+          done++;
+        } catch (err: any) {
+          const message = String(err?.message || err);
+          if (isMetaLimitText(message)) {
+            await noteMetaUsage(META_FULL);
+            break;
+          }
+          if (/^Couldn't reach/.test(message)) break;
+          // it can't be done: back to the lists, saying why
+          await this._prisma.inboxItem.updateMany({ where: { id: item.id }, data: { moderate: null, moderateError: clip(message, 500) } });
+        }
+      }
+      return done;
+    });
   }
 
   async act(organizationId: string, itemId: string, action: InboxAction, text?: string) {

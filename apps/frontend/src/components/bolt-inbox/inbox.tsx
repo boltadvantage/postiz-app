@@ -62,6 +62,8 @@ type Item = {
   alertWords?: string | null;
   /** false: answers another commenter in the thread, not the client */
   toUs?: boolean | null;
+  /** why a bulk hide or delete of it failed */
+  moderateError?: string | null;
   person: Person | null;
 };
 
@@ -69,6 +71,8 @@ const DM_PLATFORMS = ['nostr', 'x', 'facebook', 'instagram'];
 const MENTION_PLATFORMS = ['nostr', 'x', 'facebook', 'instagram'];
 // comment-style platforms: no quotes or reposts
 const COMMENT_PLATFORMS = ['facebook', 'instagram'];
+/** A comment on our own Facebook or Instagram post, which can be hidden or deleted there. */
+const moderatable = (item: Item) => item.platform === 'facebook' || (item.platform === 'instagram' && item.kind !== 'mention');
 const FOLLOW_PLATFORMS = ['x', 'nostr'];
 const KINDS: Array<{ value: Item['kind']; label: string }> = [
   { value: 'mention', label: 'Mentions' },
@@ -159,7 +163,7 @@ const Row: FC<{ item: Item; channel?: Channel; allTags: string[]; refresh: () =>
     setOpen(null);
     refresh();
   };
-  const canModerate = item.platform === 'facebook' || (item.platform === 'instagram' && item.kind !== 'mention');
+  const canModerate = moderatable(item);
   const canBan = item.platform === 'facebook' && !item.authorId?.startsWith('anon:');
   const moderate = async (action: 'hide' | 'delete' | 'ban') => {
     const where = item.platform === 'facebook' ? 'Facebook' : 'Instagram';
@@ -247,6 +251,7 @@ const Row: FC<{ item: Item; channel?: Channel; allTags: string[]; refresh: () =>
           <div className="mt-[6px] text-[14px] whitespace-pre-wrap break-words">
             <Marked text={item.platform === 'nostr' ? pretty(item.content) : item.content} words={item.alertWords} />
           </div>
+          {!!item.moderateError && <div className="mt-[6px] text-[12px] text-red-400">{t('moderate_failed', 'Couldn’t hide or delete it:')} {item.moderateError}</div>}
           <div className="mt-[8px] flex flex-wrap items-center gap-[6px] text-[12px]">
             <button type="button" onClick={() => setOpen(open === 'reply' ? null : 'reply')} className="px-[10px] h-[28px] rounded-[6px] border border-newTableBorder">
               {item.platform === 'instagram' && item.kind === 'mention' ? t('comment_on_post', 'Comment') : t('reply', 'Reply')}
@@ -401,7 +406,7 @@ export const Inbox = () => {
     ...(search ? { q: search } : {}),
   }).toString();
   const { data, mutate, isLoading } = useSWR<{ total: number; pages: number; items: Item[] }>(view === 'mentions' ? `/inbox?${query}` : null, get, { refreshInterval: 60000 });
-  const { data: counts, mutate: mutateCounts } = useSWR<{ unread: number; flagged?: number; byChannel: Record<string, number>; messages: number; follows?: number; xPaused?: boolean; xBudgetZone?: string; problems?: Record<string, string> }>('/inbox/counts', get, { refreshInterval: 60000 });
+  const { data: counts, mutate: mutateCounts } = useSWR<{ unread: number; flagged?: number; moderating?: number; byChannel: Record<string, number>; messages: number; follows?: number; xPaused?: boolean; xBudgetZone?: string; problems?: Record<string, string> }>('/inbox/counts', get, { refreshInterval: (d) => (d?.moderating ? 5000 : 60000) });
   const { data: tags, mutate: mutateTags } = useSWR<Array<{ tag: string; people: number }>>('/inbox/tags', get);
   const { data: muted, mutate: mutateMuted } = useSWR<Person[]>('/inbox/people?muted=true', get);
   const { data: switches, mutate: mutateSwitches } = useSWR<{ mentions: string[]; messages: string[] }>('/inbox/switches', get);
@@ -533,6 +538,48 @@ export const Inbox = () => {
     if (allMatching) refresh();
     else onDone({ action, ids: selected });
   };
+  const chosen = (data?.items || []).filter((i) => moderatable(i) && (allMatching || selected.includes(i.id)));
+  // everything matching can reach past this page, so it names both unless one is certain
+  const moderateOn = (allMatching && (data?.total || 0) > (data?.items.length || 0) ? COMMENT_PLATFORMS : COMMENT_PLATFORMS.filter((p) => chosen.some((i) => i.platform === p)))
+    .map((p) => (p === 'facebook' ? 'Facebook' : 'Instagram'))
+    .join(' / ');
+  const moderateMany = async (action: 'hide' | 'delete') => {
+    const n = allMatching ? data?.total || 0 : chosen.length;
+    const vars = { n, where: moderateOn, interpolation: { escapeValue: false } };
+    const ok = await deleteDialog(
+      `${
+        action === 'hide'
+          ? t('hide_many_confirm', 'Hide {{n}} comments on {{where}}? Only the people who wrote them (and their friends) will still see them.', vars)
+          : t('delete_many_confirm', 'Delete {{n}} comments from {{where}} for good? This can’t be undone.', vars)
+      }${allMatching ? ` ${t('moderate_skips', 'Anything from X or Nostr, and Instagram tags, is left alone.')}` : ''}`,
+      action === 'hide' ? t('yes_hide_them', 'Yes, hide them') : t('yes_delete_them', 'Yes, delete them'),
+      undefined,
+      undefined,
+      action === 'delete'
+    );
+    if (!ok) return;
+    setBulkBusy(true);
+    const res = await fetch('/inbox/moderate', {
+      method: 'POST',
+      body: JSON.stringify(allMatching ? { ...Object.fromEntries(new URLSearchParams(filterQuery)), upTo: allMatching, matching: true, action } : { ids: chosen.map((i) => i.id), action }),
+    });
+    setBulkBusy(false);
+    if (!res.ok) return toaster.show(t('could_not_do_that', 'Could not do that'), 'warning');
+    setSelected([]);
+    setAllMatching(null);
+    setPage(0);
+    refresh();
+  };
+  const cancelModeration = async () => {
+    const res = await fetch('/inbox/moderate-cancel', { method: 'POST', body: JSON.stringify({}) });
+    if (!res.ok) return toaster.show(t('could_not_do_that', 'Could not do that'), 'warning');
+    refresh();
+  };
+  // the last one finished: failed ones are back in the list
+  const moderating = counts?.moderating || 0;
+  useEffect(() => {
+    if (!moderating) mutate();
+  }, [!moderating]);
   const unmute = async (p: Person) => {
     await fetch(`/inbox/people/${p.id}`, { method: 'PUT', body: JSON.stringify({ muted: false }) });
     refresh();
@@ -730,6 +777,16 @@ export const Inbox = () => {
             {t('x_paused_budget', "X paused: the inbox's share of today's X budget is used up, so X isn't checked again until it resets at midnight ({{zone}}). Nostr is still checked. You can raise it in Settings.", { zone: counts?.xBudgetZone || 'UTC', interpolation: { escapeValue: false } })}
           </div>
         )}
+        {view === 'mentions' && !!moderating && (
+          <div className="px-[12px] py-[8px] rounded-[8px] border border-[#612BD3]/50 bg-[#612BD3]/10 text-[13px] flex items-center gap-[10px]">
+            <span className="flex-1">
+              {t('moderating_left', 'Hiding or deleting comments in the background: {{n}} left. You can leave this page. It pauses when Meta’s hourly limit runs low, so your posts can still go out.', { n: moderating })}
+            </span>
+            <button type="button" onClick={cancelModeration} className="px-[10px] h-[28px] rounded-[6px] border border-newTableBorder whitespace-nowrap">
+              {t('stop', 'Stop')}
+            </button>
+          </div>
+        )}
         {view === 'mentions' &&
           Object.entries(counts?.problems || {}).map(([id, msg]) => <ProblemNote key={id} channel={channelById.get(id)} message={msg} />)}
         {view === 'follows' ? (
@@ -770,6 +827,8 @@ export const Inbox = () => {
               onAll={(on) => (setSelected(on ? data.items.map((i) => i.id) : []), !on && setAllMatching(null))}
               onAction={bulk}
               onUnflag={(allMatching && flaggedOnly) || data.items.some((i) => i.alertWords && selected.includes(i.id)) ? () => bulk('unflag') : undefined}
+              onModerate={chosen.length ? moderateMany : undefined}
+              moderateOn={moderateOn}
               total={data.total}
               allMatching={!!allMatching}
               onAllMatching={(on) => {

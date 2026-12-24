@@ -13,6 +13,8 @@ const READING_SECONDS = 9 * 60;
 export const META_STATS_MAX = 60;
 /** Inbox checks go on a little longer; past this, only publishing and what a person asks for. */
 export const META_INBOX_MAX = 80;
+/** Bulk hiding and deleting pauses here and goes on later, so posts keep their share. */
+export const META_MODERATE_MAX = 70;
 /** Facebook and Instagram inboxes are checked hourly in the background (a little under, as passes run every 10 minutes). */
 export const META_INBOX_EVERY_MIN = 55;
 /** From here on Meta refuses calls. */
@@ -29,6 +31,9 @@ export const META_LIMIT_MESSAGE = 'Meta’s hourly limit for this app was reache
 export function isMetaLimit(body: string) {
   return /"code":\s*(4|17|32|613|80001|80002)\s*[,}]/.test(body) && !/"error_subcode":\s*22070\d\d/.test(body);
 }
+
+/** The same refusal once only its words are left (the inbox's own error messages). */
+export const isMetaLimitText = (message: string) => /request limit reached|rate limit|too many calls/i.test(message);
 
 /** x-app-usage → the highest of its percentages, or null. */
 export function parseUsage(header: string | null | undefined) {

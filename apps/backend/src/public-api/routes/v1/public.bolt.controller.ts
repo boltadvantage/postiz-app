@@ -61,6 +61,21 @@ export class PublicBoltController {
     return wrap(() => this._api.markInboxMatching(org.id, body || {}, body?.action));
   }
 
+  /**
+   * Hide or delete many Facebook/Instagram comments on the network itself, in the background.
+   * Body: { action: "hide" | "delete", ids } or { action, matching: true, ...the same filters as GET /inbox (channels and kinds as arrays) }.
+   */
+  @Post('/inbox/moderate')
+  moderateMany(@GetOrgFromRequest() org: Organization, @Body() body: any) {
+    return wrap(async () => this._api.moderateMany(org.id, body || {}));
+  }
+
+  /** Stop a bulk hide or delete: comments still waiting go back to the inbox. */
+  @Post('/inbox/moderate-cancel')
+  cancelModeration(@GetOrgFromRequest() org: Organization) {
+    return this._api.cancelModeration(org.id);
+  }
+
   /** action: read, unread, archive, unarchive, or unflag (takes off the alert-word flag). */
   @Post('/inbox/mark')
   markInbox(@GetOrgFromRequest() org: Organization, @Body() body: { ids?: string[]; action?: string }) {
