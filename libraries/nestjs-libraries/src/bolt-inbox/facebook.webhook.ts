@@ -2,7 +2,7 @@
 // on our Pages as it happens, and the push says who wrote it, which the
 // comments API leaves out until the app has Advanced access. We only use the
 // push to learn commenters (names, and the id needed to ban them); the
-// 10-minute pass still collects the comments themselves.
+// hourly pass still collects the comments themselves.
 import { createHmac, timingSafeEqual } from 'crypto';
 
 export type WebhookComment = {
