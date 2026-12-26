@@ -254,6 +254,30 @@ For hide and delete, tell the user which comments (or how many) and which action
 }
 
 @Injectable()
+export class BoltSafeWordsTool implements AgentToolInterface {
+  constructor(private _api: BoltApiService) {}
+  name = 'boltSafeWordsTool';
+  optionalOnSelfHosted = true;
+  run() {
+    return createTool({
+      id: 'boltSafeWordsTool',
+      mcp: write('List / Add / Remove Safe Words', false),
+      description: `
+Safe words: words that set off an alert word by accident ("heller" for "hell") and should never be flagged, on any channel. Only that exact word is safe; the alert word itself and other words still count.
+"add" also takes the flag off comments that have no other alert word in them ("unflagged" says how many). "remove" makes new comments count again; it doesn't bring back old flags. "list" shows them.
+For one comment that is a false alarm without a word to blame, use "unflag" in boltInboxMarkTool instead. Confirm with the user before adding, as it can hide real insults.
+`,
+      inputSchema: z.object({
+        action: z.enum(['list', 'add', 'remove']),
+        words: z.array(z.string()).max(100).optional().describe('Single words, for add and remove'),
+      }),
+      outputSchema,
+      execute: async (input, context) => run(() => this._api.safeWords(orgId(input, context), input.action, input.words)),
+    });
+  }
+}
+
+@Injectable()
 export class BoltInboxMarkTool implements AgentToolInterface {
   constructor(private _api: BoltApiService) {}
   name = 'boltInboxMarkTool';
@@ -863,6 +887,7 @@ export const boltTools = [
   BoltInboxRespondTool,
   BoltInboxModerateTool,
   BoltInboxModerateManyTool,
+  BoltSafeWordsTool,
   BoltInboxMarkTool,
   BoltInboxMarkMatchingTool,
   BoltFollowsListTool,

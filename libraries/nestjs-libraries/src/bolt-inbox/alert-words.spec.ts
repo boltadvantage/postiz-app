@@ -1,4 +1,4 @@
-import { alertMatcher, alertRanges, cleanWords } from './alert-words';
+import { alertMatcher, alertRanges, cleanSafeWords, cleanWords } from './alert-words';
 
 describe('alert words', () => {
   it('keeps plain words, lowercased, without repeats', () => {
@@ -45,6 +45,28 @@ describe('alert words', () => {
     expect(hit('what an a$$!')).toEqual(['"ass"']);
     expect(hit('Go to hell.')).toEqual(['"hell"']);
     expect(hit('Hello, can you assist? Asses')).toEqual([]);
+  });
+});
+
+describe('safe words', () => {
+  const hit = alertMatcher(['hell', 'ass', 'dumb'], cleanSafeWords(['Hellcat!', 'Assante']));
+
+  it('leaves out only the exact word marked safe', () => {
+    expect(hit('Nice Hellcat! Assante wrote it')).toEqual([]);
+    expect(hit('hellcats')).toEqual(['hell']);
+    expect(hit('that hellcat can go to hell')).toEqual(['hell']);
+    expect(hit('hellcat, you dumb man')).toEqual(['dumb']);
+    expect(hit('h*llcat')).toEqual(['hell']);
+  });
+
+  it('keeps single words only', () => {
+    expect(cleanSafeWords([' Heller ', 'heller', 'two words', 'a', '', null, 'x'.repeat(41), '"q"'])).toEqual(['heller']);
+    expect(cleanSafeWords('heller')).toEqual([]);
+  });
+
+  it('highlights only what still counts', () => {
+    const text = 'that hellcat can go to hell';
+    expect(alertRanges(['hell'], text, ['hellcat']).map(([a, b]) => text.slice(a, b))).toEqual(['hell']);
   });
 });
 

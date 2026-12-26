@@ -82,6 +82,24 @@ export class PublicBoltController {
     return wrap(() => this._api.markInbox(org.id, ids(body), body.action!));
   }
 
+  /** Words that never count as an alert word, on any channel. */
+  @Get('/inbox/safe-words')
+  safeWords(@GetOrgFromRequest() org: Organization) {
+    return this._api.safeWords(org.id, 'list');
+  }
+
+  /** Body: { words: [...] }. Also takes the flag off comments that were only flagged for these. */
+  @Post('/inbox/safe-words')
+  addSafeWords(@GetOrgFromRequest() org: Organization, @Body() body: { words?: unknown }) {
+    return wrap(() => this._api.safeWords(org.id, 'add', body?.words));
+  }
+
+  /** Body: { words: [...] }. New comments with them are flagged again. */
+  @Post('/inbox/safe-words/remove')
+  removeSafeWords(@GetOrgFromRequest() org: Organization, @Body() body: { words?: unknown }) {
+    return wrap(() => this._api.safeWords(org.id, 'remove', body?.words));
+  }
+
   /** action: reply, repost, quote or like (body { text } for reply and quote); hide, delete or ban for Facebook/Instagram comments. */
   @Post('/inbox/:id/:action')
   respond(@GetOrgFromRequest() org: Organization, @Param('id') id: string, @Param('action') action: string, @Body() body: { text?: string }) {
