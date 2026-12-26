@@ -220,6 +220,13 @@ export class BoltApiService {
     return this._inbox.moderateMany(orgId, input.matching === true ? { filters: this.inboxFilters(input) } : { ids: input.ids!.map(String) }, input.action as any);
   }
 
+  /** Words that never count as an alert word (heller for hell). */
+  async safeWords(orgId: string, action: 'list' | 'add' | 'remove', words?: unknown): Promise<{ words: string[]; unflagged?: number }> {
+    if (action === 'add') return this._inbox.addSafeWords(orgId, words);
+    if (action === 'remove') return this._inbox.removeSafeWords(orgId, words);
+    return { words: await this._inbox.safeWords(orgId) };
+  }
+
   cancelModeration(orgId: string) {
     return this._inbox.cancelModeration(orgId);
   }

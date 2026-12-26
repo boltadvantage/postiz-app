@@ -18,7 +18,7 @@ import { WebhookComment } from '@gitroom/nestjs-libraries/bolt-inbox/facebook.we
 import { replyToUs } from '@gitroom/nestjs-libraries/bolt-inbox/to-us';
 import { IncomingInstagram, InstagramInbox } from '@gitroom/nestjs-libraries/bolt-inbox/instagram.inbox';
 import { switchChecker } from '@gitroom/nestjs-libraries/bolt-inbox/switches';
-import { alertMatcher, alertWords } from '@gitroom/nestjs-libraries/bolt-inbox/alert-words';
+import { alertMatcher, alertWords, cleanSafeWords, safeWords, saveSafeWords } from '@gitroom/nestjs-libraries/bolt-inbox/alert-words';
 import { personChange } from '@gitroom/nestjs-libraries/bolt-inbox/people';
 import { UsageKind } from '@gitroom/nestjs-libraries/bolt-costs/usage';
 import { stripHtmlValidation } from '@gitroom/helpers/utils/strip.html.validation';
@@ -35,6 +35,8 @@ const INSTAGRAM_FIRST_RUN_DAYS = 14;
 // X costs money per item read, so check it less often than Nostr
 const X_MIN_INTERVAL_MIN = 30;
 const PAGE = 50;
+/** Comments are saved up to this long. */
+const CONTENT_MAX = 5000;
 /** Below this many dollars left for today, X checks wait for tomorrow. */
 export const X_MIN_CHECK_USD = 0.03;
 
@@ -203,7 +205,8 @@ export class InboxService {
 
   /** text → alert words in it, from this channel's list. */
   async alerts(integration: Integration) {
-    return alertMatcher((await alertWords(this._prisma, integration.organizationId))[integration.id] || []);
+    const [words, safe] = await Promise.all([alertWords(this._prisma, integration.organizationId), safeWords(this._prisma, integration.organizationId)]);
+    return alertMatcher(words[integration.id] || [], safe);
   }
 
   /**
@@ -263,7 +266,7 @@ export class InboxService {
             externalId: e.id,
             kind: i.kind,
             authorId: e.pubkey,
-            content: clip(e.content, 5000) || '',
+            content: clip(e.content, CONTENT_MAX) || '',
             url: `https://primal.net/e/${e.id}`,
             inReplyToId: i.targetId,
             inReplyToText: clip(targets.get(i.targetId || '')?.content, 280),
@@ -356,7 +359,7 @@ export class InboxService {
           externalId: m.id,
           kind: m.kind,
           authorId: m.author.id,
-          content: clip(m.text, 5000) || '',
+          content: clip(m.text, CONTENT_MAX) || '',
           url: `https://x.com/${m.author.handle || 'i'}/status/${m.id}`,
           inReplyToId: m.targetId,
           inReplyToText: clip(m.targetText, 280),
@@ -410,7 +413,7 @@ export class InboxService {
           externalId: c.id,
           kind: 'reply',
           authorId: c.author.id,
-          content: clip(c.text, 5000) || '',
+          content: clip(c.text, CONTENT_MAX) || '',
           url: c.url,
           inReplyToId: c.targetId,
           inReplyToText: clip(c.targetText, 280),
@@ -466,7 +469,7 @@ export class InboxService {
           externalId: c.id,
           kind: c.kind,
           authorId: c.author.id,
-          content: clip(c.text, 5000) || '',
+          content: clip(c.text, CONTENT_MAX) || '',
           url: c.url,
           inReplyToId: c.targetId,
           inReplyToText: clip(c.targetText, 280),
@@ -607,7 +610,7 @@ export class InboxService {
     ids: string[],
     body: { addTags?: unknown; removeTags?: unknown; muted?: boolean; note?: string | null; noteMode?: 'append' | 'replace' }
   ) {
-    const people = await this._prisma.inboxPerson.findMany({ where: { organizationId, id: { in: ids.map(String).slice(0, 5000) } } });
+    const people = await this._prisma.inboxPerson.findMany({ where: { organizationId, id: { in: ids.map(String).slice(0, CONTENT_MAX) } } });
     if (!people.length) throw new Error('Nobody selected');
     for (const p of people) {
       const data = personChange(p, body);
@@ -636,6 +639,50 @@ export class InboxService {
     }
     const r = await this._prisma.inboxItem.updateMany({ where, data: markData(action) });
     return { updated: r.count };
+  }
+
+  safeWords(organizationId: string) {
+    return safeWords(this._prisma, organizationId);
+  }
+
+  /** Mark words safe on every channel, and take the flag off comments that have nothing else wrong with them. */
+  async addSafeWords(organizationId: string, input: unknown) {
+    const add = cleanSafeWords(input);
+    if (!add.length) throw new Error('That can’t be marked safe: send single words of 2 to 40 letters');
+    const words = await saveSafeWords(this._prisma, organizationId, [...(await safeWords(this._prisma, organizationId)), ...add]);
+    if (!add.every((w) => words.includes(w))) throw new Error('There’s no room for more safe words. Remove some first.');
+    return { words, unflagged: await this.recheckFlags(organizationId, words) };
+  }
+
+  /** From now on these count again; comments already unflagged stay that way. */
+  async removeSafeWords(organizationId: string, input: unknown) {
+    const drop = new Set(cleanSafeWords(input));
+    const words = await saveSafeWords(this._prisma, organizationId, (await safeWords(this._prisma, organizationId)).filter((w) => !drop.has(w)));
+    return { words };
+  }
+
+  /** Look at every flagged comment again: keep only the alert words that still count. Never adds a flag. */
+  private async recheckFlags(organizationId: string, safe: string[]) {
+    const flagged = await this._prisma.inboxItem.findMany({ where: { organizationId, alertWords: { not: null } }, select: { id: true, content: true, alertWords: true } });
+    const matchers = new Map<string, ReturnType<typeof alertMatcher>>();
+    const changes = new Map<string, string[]>();
+    let unflagged = 0;
+    for (const item of flagged) {
+      // cut off when saved: the word may be in the part we don't have
+      if (item.content.length >= CONTENT_MAX) continue;
+      const had = item.alertWords!;
+      if (!matchers.has(had)) matchers.set(had, alertMatcher(had.split(','), safe));
+      const now = matchers.get(had)!(item.content).join(',');
+      if (now === had) continue;
+      if (!now) unflagged++;
+      changes.set(now, [...(changes.get(now) || []), item.id]);
+    }
+    for (const [now, ids] of changes) {
+      for (let i = 0; i < ids.length; i += 1000) {
+        await this._prisma.inboxItem.updateMany({ where: { organizationId, id: { in: ids.slice(i, i + 1000) } }, data: { alertWords: now || null } });
+      }
+    }
+    return unflagged;
   }
 
   /** Everyone who wrote something the inbox shows with these filters (named people only). */

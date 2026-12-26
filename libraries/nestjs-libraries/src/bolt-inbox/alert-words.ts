@@ -5,7 +5,8 @@
 // may sit between letters (f.u.c.k), and longer forms count (fucking).
 // A word in quotes ("ass") matches only on its own, not inside assist.
 // Ordinary words that merely start with one (assault, hello, cocktail) are
-// left alone; see ORDINARY.
+// left alone; see ORDINARY. Others can be marked safe from the inbox, for the
+// whole workspace: only that exact word (heller), never the alert word inside it.
 import type { PrismaService } from '@gitroom/nestjs-libraries/database/prisma/prisma.service';
 
 const key = (organizationId: string) => `inbox-alert-words:${organizationId}`;
@@ -60,6 +61,33 @@ export async function saveAlertWords(prisma: PrismaService, organizationId: stri
   return all;
 }
 
+const safeKey = (organizationId: string) => `inbox-safe-words:${organizationId}`;
+const MAX_SAFE = 500;
+
+/** A flagged word as it's compared: lowercase, without a trailing "!" (Heller! = heller). */
+export const safeForm = (word: unknown) => String(word ?? '').toLowerCase().trim().replace(/!+$/, '');
+
+/** One word each, 2-40 long, starting with a letter or digit; symbols inside are kept, as a disguise is its own word. */
+export function cleanSafeWords(input: unknown): string[] {
+  const words = (Array.isArray(input) ? input : []).map(safeForm).filter((w) => /^[a-z0-9][a-z0-9*#@$%!._-]{1,39}$/.test(w));
+  return [...new Set(words)].sort().slice(0, MAX_SAFE);
+}
+
+export async function safeWords(prisma: PrismaService, organizationId: string): Promise<string[]> {
+  const row = await prisma.boltSetting.findUnique({ where: { key: safeKey(organizationId) } });
+  try {
+    return cleanSafeWords(JSON.parse(row?.value || '[]'));
+  } catch {
+    return [];
+  }
+}
+
+export async function saveSafeWords(prisma: PrismaService, organizationId: string, words: string[]) {
+  const value = JSON.stringify(cleanSafeWords(words));
+  await prisma.boltSetting.upsert({ where: { key: safeKey(organizationId) }, create: { key: safeKey(organizationId), value }, update: { value } });
+  return JSON.parse(value) as string[];
+}
+
 const pattern = (entry: string) => {
   const whole = entry.startsWith('"');
   const [first, ...rest] = [...entry.replace(/"/g, '')];
@@ -88,12 +116,13 @@ const isOrdinary = (entry: string, word: string) => !!ORDINARY[entry]?.test(word
 // a match runs on to the end of its word
 const wholeWord = (entry: string) => new RegExp(`${pattern(entry)}[a-z0-9*#@$%!]*`, 'gi');
 
-/** text → the alert words it contains (empty when none, or no words are set). */
-export function alertMatcher(words: string[]) {
+/** text → the alert words it contains (empty when none, or no words are set). Words marked safe don't count. */
+export function alertMatcher(words: string[], safe: string[] = []) {
+  const ok = new Set(safe);
   const tests = words.map((w) => ({ w, re: wholeWord(w) }));
   return (text: string | null | undefined): string[] => {
     if (!text || !tests.length) return [];
-    return tests.filter((t) => [...text.matchAll(t.re)].some((m) => !isOrdinary(t.w, m[0]))).map((t) => t.w);
+    return tests.filter((t) => [...text.matchAll(t.re)].some((m) => !isOrdinary(t.w, m[0]) && !ok.has(safeForm(m[0])))).map((t) => t.w);
   };
 }
 
@@ -102,12 +131,13 @@ export function alertMatcher(words: string[]) {
  * in order, not overlapping. A match runs on to the end of the word, so
  * "fucking" is marked whole, not just "fuck".
  */
-export function alertRanges(entries: string[], text: string): Array<[number, number]> {
+export function alertRanges(entries: string[], text: string, safe: string[] = []): Array<[number, number]> {
+  const ok = new Set(safe);
   const found: Array<[number, number]> = [];
   for (const entry of entries) {
     if (!/^"?[a-z0-9]{2,30}"?$/.test(entry)) continue;
     const hits = [...text.matchAll(wholeWord(entry))];
-    const real = hits.filter((m) => !isOrdinary(entry, m[0]));
+    const real = hits.filter((m) => !isOrdinary(entry, m[0]) && !ok.has(safeForm(m[0])));
     // comments flagged before ordinary words were left alone still show why
     for (const m of real.length ? real : hits) found.push([m.index!, m.index! + m[0].length]);
   }

@@ -163,6 +163,24 @@ export class InboxController {
     return saveAlertWords(this._prisma, org.id, id, body?.words);
   }
 
+  /** Words that never count as an alert word, on any channel. */
+  @Get('/safe-words')
+  safeWords(@GetOrgFromRequest() org: Organization) {
+    return this._inbox.safeWords(org.id);
+  }
+
+  @Post('/safe-words')
+  addSafeWords(@GetOrgFromRequest() org: Organization, @Body() body: { words?: unknown }) {
+    requireOrgAdmin(org);
+    return wrap(() => this._inbox.addSafeWords(org.id, body?.words));
+  }
+
+  @Post('/safe-words/remove')
+  removeSafeWords(@GetOrgFromRequest() org: Organization, @Body() body: { words?: unknown }) {
+    requireOrgAdmin(org);
+    return this._inbox.removeSafeWords(org.id, body?.words);
+  }
+
   @Post('/sync')
   async sync(@GetOrgFromRequest() org: Organization) {
     // "Check now" spends the install-wide X budget: once a minute per workspace

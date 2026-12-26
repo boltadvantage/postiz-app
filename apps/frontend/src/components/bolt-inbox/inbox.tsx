@@ -3,7 +3,7 @@
 // Bolt Advantage: inbox — mentions, replies and quotes across channels, with
 // private tags and mutes per person, and reply / quote / repost / like in place,
 // plus direct messages (see messages.tsx).
-import React, { FC, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { FC, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import useSWR from 'swr';
 import clsx from 'clsx';
 import dayjs from 'dayjs';
@@ -16,26 +16,86 @@ import { deleteDialog } from '@gitroom/react/helpers/delete.dialog';
 import { Channel, ChannelSwitches, FollowSetting, HoldButton, Pager, Person, PersonPanel, pretty, ProblemNote, SelectionBar, selectedPeople, Status } from '@gitroom/frontend/components/bolt-inbox/shared';
 import { Follows } from '@gitroom/frontend/components/bolt-inbox/follows';
 import { AlertWords } from '@gitroom/frontend/components/bolt-inbox/alert.words';
-import { alertRanges } from '@gitroom/nestjs-libraries/bolt-inbox/alert-words';
+import { alertRanges, safeForm } from '@gitroom/nestjs-libraries/bolt-inbox/alert-words';
 import { sortByChannelOrder, useChannelOrder } from '@gitroom/frontend/components/bolt-shared/channel.order';
 import { Messages } from '@gitroom/frontend/components/bolt-inbox/messages';
 import { useIntegrationList } from '@gitroom/frontend/components/launches/helpers/use.integration.list';
 import { ChannelAvatar } from '@gitroom/frontend/components/bolt-shared/channel.avatar';
 dayjs.extend(relativeTime);
 
+/** One marked word. Clicking it offers to mark it safe. */
+const FlaggedWord: FC<{ word: string; entries: string[]; onSafe: (word: string) => Promise<void> }> = ({ word, entries, onSafe }) => {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  // moves the popup left when the word sits near the right edge (phones)
+  const [shift, setShift] = useState(0);
+  const ref = useRef<HTMLSpanElement>(null);
+  const safe = safeForm(word);
+  const itself = entries.some((e) => e.replace(/"/g, '') === safe);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent | KeyboardEvent) => {
+      if (e instanceof KeyboardEvent ? e.key === 'Escape' : !ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', close);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('keydown', close);
+    };
+  }, [open]);
+  return (
+    <span ref={ref} className="relative inline-block">
+      <button
+        type="button"
+        onClick={() => {
+          const left = ref.current?.getBoundingClientRect().left || 0;
+          setShift(Math.min(0, document.documentElement.clientWidth - 12 - 250 - left));
+          setOpen(!open);
+        }}
+        aria-expanded={open}
+        title={t('flagged_word_hint', 'Not a problem word? Click to mark it safe')}
+        className="bg-red-600 text-white rounded-[3px] px-[2px] hover:bg-red-500 cursor-pointer"
+      >
+        ⚠ {word}
+      </button>
+      {open && (
+        <span style={{ left: shift }} className="absolute z-[20] top-full mt-[4px] w-[250px] rounded-[8px] border border-newTableBorder bg-newBgColorInner p-[10px] flex flex-col gap-[8px] text-[12px] whitespace-normal shadow-lg">
+          <span>
+            {itself
+              ? t('safe_word_itself', '“{{word}}” is an alert word itself. If you mark it safe, comments that say just that aren’t flagged any more, on any channel.', { word: safe, interpolation: { escapeValue: false } })
+              : t('safe_word_explain', '“{{word}}” won’t be flagged again on any channel. Comments flagged only for it lose their flag.', { word: safe, interpolation: { escapeValue: false } })}
+          </span>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              await onSafe(safe);
+              setBusy(false);
+              setOpen(false);
+            }}
+            className="h-[28px] px-[8px] rounded-[6px] bg-[#612BD3] text-white disabled:opacity-50 truncate"
+          >
+            {t('mark_word_safe', 'Mark “{{word}}” safe', { word: safe, interpolation: { escapeValue: false } })}
+          </button>
+        </span>
+      )}
+    </span>
+  );
+};
+
 /** The comment text with its alert words marked, so it's clear what flagged it. */
-const Marked: FC<{ text: string; words?: string | null }> = ({ text, words }) => {
-  const ranges = words ? alertRanges(words.split(','), text) : [];
+const Marked: FC<{ text: string; words?: string | null; safeList: string[]; onSafe: (word: string) => Promise<void> }> = ({ text, words, safeList, onSafe }) => {
+  const entries = words ? words.split(',') : [];
+  const ranges = entries.length ? alertRanges(entries, text, safeList) : [];
   if (!ranges.length) return <>{text}</>;
   const parts: React.ReactNode[] = [];
   let at = 0;
   ranges.forEach(([a, b], i) => {
     if (a > at) parts.push(text.slice(at, a));
-    parts.push(
-      <mark key={i} className="bg-red-600 text-white rounded-[3px] px-[2px]">
-        ⚠ {text.slice(a, b)}
-      </mark>
-    );
+    parts.push(<FlaggedWord key={i} word={text.slice(a, b)} entries={entries} onSafe={onSafe} />);
     at = b;
   });
   if (at < text.length) parts.push(text.slice(at));
@@ -135,10 +195,12 @@ type MarkAction = 'read' | 'unread' | 'archive' | 'unarchive' | 'unflag';
 /** What just happened to which comments, so the list can show it before the server is asked again. */
 type Done = { action: MarkAction | 'delete' | 'hide' | 'ban'; ids: string[]; authorId?: string };
 
-const Row: FC<{ item: Item; channel?: Channel; allTags: string[]; refresh: () => void; onDone: (done: Done) => void; selected: boolean; onSelect: (on: boolean) => void }> = ({
+const Row: FC<{ item: Item; channel?: Channel; allTags: string[]; safeList: string[]; onSafe: (word: string) => Promise<void>; refresh: () => void; onDone: (done: Done) => void; selected: boolean; onSelect: (on: boolean) => void }> = ({
   item,
   channel,
   allTags,
+  safeList,
+  onSafe,
   refresh,
   onDone,
   selected,
@@ -249,7 +311,7 @@ const Row: FC<{ item: Item; channel?: Channel; allTags: string[]; refresh: () =>
             </div>
           )}
           <div className="mt-[6px] text-[14px] whitespace-pre-wrap break-words">
-            <Marked text={item.platform === 'nostr' ? pretty(item.content) : item.content} words={item.alertWords} />
+            <Marked text={item.platform === 'nostr' ? pretty(item.content) : item.content} words={item.alertWords} safeList={safeList} onSafe={onSafe} />
           </div>
           {!!item.moderateError && <div className="mt-[6px] text-[12px] text-red-400">{t('moderate_failed', 'Couldn’t hide or delete it:')} {item.moderateError}</div>}
           <div className="mt-[8px] flex flex-wrap items-center gap-[6px] text-[12px]">
@@ -410,6 +472,7 @@ export const Inbox = () => {
   const { data: tags, mutate: mutateTags } = useSWR<Array<{ tag: string; people: number }>>('/inbox/tags', get);
   const { data: muted, mutate: mutateMuted } = useSWR<Person[]>('/inbox/people?muted=true', get);
   const { data: switches, mutate: mutateSwitches } = useSWR<{ mentions: string[]; messages: string[] }>('/inbox/switches', get);
+  const { data: safeList, mutate: mutateSafe } = useSWR<string[]>('/inbox/safe-words', get);
   const { data: followSettings, mutate: mutateFollowSettings } = useSWR<Record<string, FollowSetting>>('/inbox/follows/settings', get);
   const filterQuery = query.replace(/(^|&)page=\d+/, '');
   useEffect(() => setSelected([]), [query, view]);
@@ -568,6 +631,14 @@ export const Inbox = () => {
     setSelected([]);
     setAllMatching(null);
     setPage(0);
+    refresh();
+  };
+  const markSafe = async (word: string) => {
+    const res = await fetch('/inbox/safe-words', { method: 'POST', body: JSON.stringify({ words: [word] }) });
+    const r = await res.json().catch(() => ({}));
+    if (!res.ok) return toaster.show(r?.message || t('could_not_save', 'Could not save'), 'warning');
+    mutateSafe(r.words, { revalidate: false });
+    toaster.show(t('word_marked_safe', '“{{word}}” is safe now. Flags removed: {{n}}', { word, n: r.unflagged, interpolation: { escapeValue: false } }), 'success');
     refresh();
   };
   const cancelModeration = async () => {
@@ -731,7 +802,7 @@ export const Inbox = () => {
               </span>
             </label>
           )}
-          {view === 'mentions' && <AlertWords channels={channelList} />}
+          {view === 'mentions' && <AlertWords channels={channelList} onChanged={refresh} />}
           {!!muted?.length && (
             <details className="text-[12px] text-textItemBlur">
               <summary className="cursor-pointer">{t('muted_count', '{{n}} muted', { n: muted.length })}</summary>
@@ -846,6 +917,8 @@ export const Inbox = () => {
                 item={item}
                 channel={channelById.get(item.integrationId)}
                 allTags={(tags || []).map((x) => x.tag)}
+                safeList={Array.isArray(safeList) ? safeList : []}
+                onSafe={markSafe}
                 refresh={refresh}
                 onDone={onDone}
                 selected={selected.includes(item.id)}
